@@ -26,6 +26,7 @@ type fakeRepo struct {
 	projects map[uuid.UUID]*domain.Project
 	tasks    map[uuid.UUID]*domain.Task
 	blockers map[uuid.UUID][]uuid.UUID
+	comments map[uuid.UUID][]*domain.Comment
 }
 
 func newFakeRepo() *fakeRepo {
@@ -33,6 +34,7 @@ func newFakeRepo() *fakeRepo {
 		projects: map[uuid.UUID]*domain.Project{},
 		tasks:    map[uuid.UUID]*domain.Task{},
 		blockers: map[uuid.UUID][]uuid.UUID{},
+		comments: map[uuid.UUID][]*domain.Comment{},
 	}
 }
 
@@ -197,6 +199,19 @@ func (f *fakeRepo) hasOpenBlocker(taskID uuid.UUID) bool {
 	return false
 }
 
+func (f *fakeRepo) CreateComment(_ context.Context, comment *domain.Comment) error {
+	f.comments[comment.TaskID] = append(f.comments[comment.TaskID], comment)
+	return nil
+}
+
+func (f *fakeRepo) ListComments(_ context.Context, taskID uuid.UUID) ([]domain.Comment, error) {
+	out := []domain.Comment{}
+	for _, comment := range f.comments[taskID] {
+		out = append(out, *comment)
+	}
+	return out, nil
+}
+
 func TestCreateProjectNormalizesCode(t *testing.T) {
 	// Arrange
 	svc := newBoardService(fixedClock{t: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)})
@@ -243,7 +258,7 @@ func TestCreateTaskAppliesDefaultsAndIdentifier(t *testing.T) {
 	require.NoError(t, err)
 
 	// Act
-	task, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "First task", ExecutionTarget: "AGENT"})
+	task, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "First task", ExecutionTarget: "AGENT"})
 
 	// Assert
 	require.NoError(t, err)
@@ -259,11 +274,11 @@ func TestCreateTaskSeqIsMonotonicAndDoesNotReuse(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	first, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "First"})
+	first, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "First"})
 	require.NoError(t, err)
 
 	// Act
-	second, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Second"})
+	second, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Second"})
 
 	// Assert
 	require.NoError(t, err)
@@ -277,7 +292,7 @@ func TestCreateTaskRejectsUnknownProject(t *testing.T) {
 	svc := newBoardService(fixedClock{t: time.Now()})
 
 	// Act
-	_, err := svc.CreateTask(context.Background(), service.CreateTaskInput{ProjectCode: "GONE", Title: "Lost"})
+	_, err := svc.CreateTask(context.Background(), service.Mutation{}, service.CreateTaskInput{ProjectCode: "GONE", Title: "Lost"})
 
 	// Assert
 	requireAppError(t, err, domain.ErrProjectNotFound.Code)
@@ -289,15 +304,15 @@ func TestCreateTaskNestedStaysWithinThreeLevels(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	top, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Top"})
+	top, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Top"})
 	require.NoError(t, err)
-	mid, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Mid", ParentRef: top.Task.Identifier})
+	mid, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Mid", ParentRef: top.Task.Identifier})
 	require.NoError(t, err)
 
 	// Act: level 3 is the last allowed level
-	bottom, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Bottom", ParentRef: mid.Task.Identifier})
+	bottom, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Bottom", ParentRef: mid.Task.Identifier})
 	require.NoError(t, err)
-	_, tooDeep := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Too deep", ParentRef: bottom.Task.Identifier})
+	_, tooDeep := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Too deep", ParentRef: bottom.Task.Identifier})
 
 	// Assert
 	require.NoError(t, err)
@@ -310,13 +325,13 @@ func TestPatchCannotMoveTaskUnderItsOwnDescendant(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	top, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Top"})
+	top, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Top"})
 	require.NoError(t, err)
-	child, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Child", ParentRef: top.Task.Identifier})
+	child, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Child", ParentRef: top.Task.Identifier})
 	require.NoError(t, err)
 
 	// Act: re-parent top under its own child would create a cycle
-	_, err = svc.PatchTask(ctx, top.Task.Identifier, service.PatchTaskInput{ParentRef: &child.Task.Identifier})
+	_, err = svc.PatchTask(ctx, service.Mutation{}, top.Task.Identifier, service.PatchTaskInput{ParentRef: &child.Task.Identifier})
 
 	// Assert
 	requireAppError(t, err, domain.ErrTaskCycle.Code)
@@ -328,23 +343,23 @@ func TestPatchCannotMoveSubtreeDeeperThanThree(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	top, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Top"})
+	top, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Top"})
 	require.NoError(t, err)
-	mid, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Mid", ParentRef: top.Task.Identifier})
+	mid, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Mid", ParentRef: top.Task.Identifier})
 	require.NoError(t, err)
-	leaf, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Leaf", ParentRef: mid.Task.Identifier})
+	leaf, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Leaf", ParentRef: mid.Task.Identifier})
 	require.NoError(t, err)
-	other, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Other"})
+	other, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Other"})
 	require.NoError(t, err)
-	childOfOther, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Child of other", ParentRef: other.Task.Identifier})
+	childOfOther, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Child of other", ParentRef: other.Task.Identifier})
 	require.NoError(t, err)
 
 	// Act: moving leaf (with no children) under a depth-2 parent is fine
-	_, err = svc.PatchTask(ctx, leaf.Task.Identifier, service.PatchTaskInput{ParentRef: &childOfOther.Task.Identifier})
+	_, err = svc.PatchTask(ctx, service.Mutation{}, leaf.Task.Identifier, service.PatchTaskInput{ParentRef: &childOfOther.Task.Identifier})
 	require.NoError(t, err)
 
 	// A task with children cannot go below level 3
-	_, err = svc.PatchTask(ctx, top.Task.Identifier, service.PatchTaskInput{ParentRef: &childOfOther.Task.Identifier})
+	_, err = svc.PatchTask(ctx, service.Mutation{}, top.Task.Identifier, service.PatchTaskInput{ParentRef: &childOfOther.Task.Identifier})
 
 	// Assert
 	requireAppError(t, err, domain.ErrTaskDepth.Code)
@@ -356,11 +371,11 @@ func TestPatchKeepsIdentifierImmutable(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	created, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Original"})
+	created, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Original"})
 	require.NoError(t, err)
 
 	// Act
-	updated, err := svc.PatchTask(ctx, created.Task.Identifier, service.PatchTaskInput{Title: strPtr("Renamed")})
+	updated, err := svc.PatchTask(ctx, service.Mutation{}, created.Task.Identifier, service.PatchTaskInput{Title: strPtr("Renamed")})
 
 	// Assert
 	require.NoError(t, err)
@@ -375,13 +390,13 @@ func TestPatchHumanTaskCannotBecomeReady(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	created, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Human work"})
+	created, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Human work"})
 	require.NoError(t, err)
 	require.True(t, created.Task.ExecutionTarget == domain.TargetHuman)
 
 	// Act
 	ready := true
-	_, err = svc.PatchTask(ctx, created.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
+	_, err = svc.PatchTask(ctx, service.Mutation{}, created.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
 
 	// Assert
 	requireAppError(t, err, domain.ErrInvalidTask.Code)
@@ -393,12 +408,12 @@ func TestPatchAgentTaskCanBecomeReady(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	created, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Agent work", ExecutionTarget: "AGENT"})
+	created, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Agent work", ExecutionTarget: "AGENT"})
 	require.NoError(t, err)
 
 	// Act
 	ready := true
-	updated, err := svc.PatchTask(ctx, created.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
+	updated, err := svc.PatchTask(ctx, service.Mutation{}, created.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
 
 	// Assert
 	require.NoError(t, err)
@@ -411,15 +426,15 @@ func TestPatchSwitchingTargetToHumanClearsReadiness(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	created, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Agent work", ExecutionTarget: "AGENT"})
+	created, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Agent work", ExecutionTarget: "AGENT"})
 	require.NoError(t, err)
 	ready := true
-	_, err = svc.PatchTask(ctx, created.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
+	_, err = svc.PatchTask(ctx, service.Mutation{}, created.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
 	require.NoError(t, err)
 	human := string(domain.TargetHuman)
 
 	// Act
-	updated, err := svc.PatchTask(ctx, created.Task.Identifier, service.PatchTaskInput{ExecutionTarget: &human})
+	updated, err := svc.PatchTask(ctx, service.Mutation{}, created.Task.Identifier, service.PatchTaskInput{ExecutionTarget: &human})
 
 	// Assert
 	require.NoError(t, err)
@@ -433,16 +448,16 @@ func TestReadinessDoesNotCascadeToChildren(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	parent, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Parent", ExecutionTarget: "AGENT"})
+	parent, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Parent", ExecutionTarget: "AGENT"})
 	require.NoError(t, err)
-	child, err := svc.CreateTask(ctx, service.CreateTaskInput{
+	child, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{
 		ProjectCode: "PLOT", Title: "Child", ExecutionTarget: "AGENT", ParentRef: parent.Task.Identifier,
 	})
 	require.NoError(t, err)
 	ready := true
 
 	// Act
-	updated, err := svc.PatchTask(ctx, parent.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
+	updated, err := svc.PatchTask(ctx, service.Mutation{}, parent.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
 
 	// Assert
 	require.NoError(t, err)
@@ -460,9 +475,9 @@ func TestBlockedFilterResolvesWhenBlockerCloses(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	blocker, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Blocker"})
+	blocker, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Blocker"})
 	require.NoError(t, err)
-	blockedTask, err := svc.CreateTask(ctx, service.CreateTaskInput{
+	blockedTask, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{
 		ProjectCode: "PLOT", Title: "Waiting", BlockedBy: []string{blocker.Task.Identifier},
 	})
 	require.NoError(t, err)
@@ -475,7 +490,7 @@ func TestBlockedFilterResolvesWhenBlockerCloses(t *testing.T) {
 
 	// Closing (WONTFIX) the blocker releases the task
 	done := string(domain.StatusWontfix)
-	_, err = svc.PatchTask(ctx, blocker.Task.Identifier, service.PatchTaskInput{Status: &done})
+	_, err = svc.PatchTask(ctx, service.Mutation{}, blocker.Task.Identifier, service.PatchTaskInput{Status: &done})
 	require.NoError(t, err)
 	blocked, err = svc.ListTasks(ctx, service.TaskQuery{Blocked: boolPtr(true)})
 
@@ -490,9 +505,9 @@ func TestListTasksQuerySearchesIdentifierTitleAndDescription(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	_, err = svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Add SSE channel", Description: "stream events live"})
+	_, err = svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Add SSE channel", Description: "stream events live"})
 	require.NoError(t, err)
-	_, err = svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Unrelated"})
+	_, err = svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Unrelated"})
 	require.NoError(t, err)
 
 	// Act
@@ -515,12 +530,12 @@ func TestListTasksFiltersByStatusAndTargetAndReady(t *testing.T) {
 	ctx := context.Background()
 	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
 	require.NoError(t, err)
-	agentTask, err := svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Agent", ExecutionTarget: "AGENT"})
+	agentTask, err := svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Agent", ExecutionTarget: "AGENT"})
 	require.NoError(t, err)
-	_, err = svc.CreateTask(ctx, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Human"})
+	_, err = svc.CreateTask(ctx, service.Mutation{}, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Human"})
 	require.NoError(t, err)
 	ready := true
-	_, err = svc.PatchTask(ctx, agentTask.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
+	_, err = svc.PatchTask(ctx, service.Mutation{}, agentTask.Task.Identifier, service.PatchTaskInput{ReadyForAgent: &ready})
 	require.NoError(t, err)
 
 	// Act
@@ -550,5 +565,5 @@ func boolPtr(v bool) *bool { return &v }
 
 func newBoardService(clock fixedClock) *service.Service {
 	repo := newFakeRepo()
-	return service.New(repo, repo).WithClock(clock)
+	return service.New(repo, repo, repo).WithClock(clock)
 }

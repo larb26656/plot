@@ -35,6 +35,13 @@ type ProjectRepository interface {
 	ListProjects(ctx context.Context) ([]domain.Project, error)
 }
 
+// CommentRepository persists immutable Task comments.
+type CommentRepository interface {
+	CreateComment(ctx context.Context, comment *domain.Comment) error
+	// ListComments returns the comments of one task ordered oldest first.
+	ListComments(ctx context.Context, taskID uuid.UUID) ([]domain.Comment, error)
+}
+
 // TaskRepository persists Tasks and their blocker relations.
 type TaskRepository interface {
 	// NextSeq returns the next per-project monotonic sequence number

@@ -91,7 +91,7 @@ func (h *Handler) createTask(c *gin.Context) {
 	if !httpx.BindJSON(c, &req) {
 		return
 	}
-	view, err := h.svc.CreateTask(c.Request.Context(), service.CreateTaskInput{
+	view, err := h.svc.CreateTask(c.Request.Context(), service.Mutation{}, service.CreateTaskInput{
 		ProjectCode:     c.Param("code"),
 		ParentRef:       req.ParentRef,
 		Title:           req.Title,
@@ -196,7 +196,7 @@ func (h *Handler) patchTask(c *gin.Context) {
 	if req.BlockedBy != nil {
 		in.BlockedBy = *req.BlockedBy
 	}
-	view, err := h.svc.PatchTask(c.Request.Context(), c.Param("ref"), in)
+	view, err := h.svc.PatchTask(c.Request.Context(), service.Mutation{}, c.Param("ref"), in)
 	if err != nil {
 		_ = c.Error(err)
 		return

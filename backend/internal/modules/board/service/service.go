@@ -26,17 +26,17 @@ func (realClock) Now() time.Time { return time.Now().UTC() }
 type Service struct {
 	projects repository.ProjectRepository
 	tasks    repository.TaskRepository
+	comments repository.CommentRepository
 	clock    Clock
 }
 
-func New(projects repository.ProjectRepository, tasks repository.TaskRepository) *Service {
-	return &Service{projects: projects, tasks: tasks, clock: realClock{}}
+func New(projects repository.ProjectRepository, tasks repository.TaskRepository, comments repository.CommentRepository) *Service {
+	return &Service{projects: projects, tasks: tasks, comments: comments, clock: realClock{}}
 }
 
 // WithClock overrides the clock (tests).
 func (s *Service) WithClock(clock Clock) *Service {
-	s.clock = clock
-	return &Service{projects: s.projects, tasks: s.tasks, clock: clock}
+	return &Service{projects: s.projects, tasks: s.tasks, comments: s.comments, clock: clock}
 }
 
 var projectCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,15}$`)
@@ -74,7 +74,7 @@ func (s *Service) ListProjects(ctx context.Context) ([]domain.Project, error) {
 
 // CreateTask validates and stores a new Task with the spec defaults
 // (BACKLOG / ready=false) and a fresh per-project identifier.
-func (s *Service) CreateTask(ctx context.Context, in CreateTaskInput) (*TaskView, error) {
+func (s *Service) CreateTask(ctx context.Context, mutation Mutation, in CreateTaskInput) (*TaskView, error) {
 	project, err := s.resolveProject(ctx, in.ProjectCode)
 	if err != nil {
 		return nil, err
@@ -155,7 +155,7 @@ func (s *Service) GetTask(ctx context.Context, ref string) (*TaskView, error) {
 // PatchTask applies the supplied changes to one Task, enforcing every invariant:
 // identifier stays immutable, HUMAN tasks cannot be ready, re-parenting
 // prevents cycles and stays within three levels.
-func (s *Service) PatchTask(ctx context.Context, ref string, in PatchTaskInput) (*TaskView, error) {
+func (s *Service) PatchTask(ctx context.Context, mutation Mutation, ref string, in PatchTaskInput) (*TaskView, error) {
 	task, err := s.resolveTask(ctx, ref)
 	if err != nil {
 		return nil, err
@@ -367,6 +367,34 @@ func (s *Service) ListBlockers(ctx context.Context, ref string) ([]domain.Task, 
 		return nil, err
 	}
 	return s.tasks.ListBlockers(ctx, task.ID)
+}
+
+// AddComment appends an immutable Comment to one Task. The comment author is
+// the caller: AGENT comments come from MCP, HUMAN comments from the Web UI.
+func (s *Service) AddComment(ctx context.Context, mutation Mutation, taskRef, body string) (*domain.Comment, error) {
+	caller := mutation.normalized()
+	commentBody := strings.TrimSpace(body)
+	if commentBody == "" {
+		return nil, domain.ErrInvalidTask.New("comment body is required")
+	}
+	task, err := s.resolveTask(ctx, taskRef)
+	if err != nil {
+		return nil, err
+	}
+	comment := domain.NewComment(task.ID, caller.Actor, commentBody, s.clock.Now())
+	if err := s.comments.CreateComment(ctx, comment); err != nil {
+		return nil, err
+	}
+	return comment, nil
+}
+
+// ListComments returns the comments of one Task, oldest first.
+func (s *Service) ListComments(ctx context.Context, taskRef string) ([]domain.Comment, error) {
+	task, err := s.resolveTask(ctx, taskRef)
+	if err != nil {
+		return nil, err
+	}
+	return s.comments.ListComments(ctx, task.ID)
 }
 
 func (s *Service) resolveProject(ctx context.Context, ref string) (*domain.Project, error) {

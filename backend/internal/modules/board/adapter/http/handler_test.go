@@ -238,7 +238,7 @@ func newBoardRouter(t *testing.T) http.Handler {
 	t.Helper()
 	pool := testkit.NewDatabase(t)
 	repo := boardsqlite.NewRepository(pool)
-	svc := boardsvc.New(repo, repo)
+	svc := boardsvc.New(repo, repo, repo)
 	r := httpx.NewRouter()
 	handler := boardhttp.NewHandler(svc)
 	handler.RegisterProjects(r.Group("/api/v1/projects"))

@@ -264,6 +264,54 @@ func (r *Repository) ListBlockers(ctx context.Context, taskID uuid.UUID) ([]doma
 	return tasks, rows.Err()
 }
 
+func (r *Repository) CreateComment(ctx context.Context, comment *domain.Comment) error {
+	_, err := r.q.ExecContext(ctx,
+		`INSERT INTO comments (id, task_id, author, body, created_at) VALUES (?, ?, ?, ?, ?)`,
+		comment.ID.String(), comment.TaskID.String(), string(comment.Author), comment.Body,
+		unix(comment.CreatedAt))
+	if err != nil {
+		return fmt.Errorf("create comment: %w", err)
+	}
+	return nil
+}
+
+func (r *Repository) ListComments(ctx context.Context, taskID uuid.UUID) ([]domain.Comment, error) {
+	rows, err := r.q.QueryContext(ctx,
+		`SELECT id, task_id, author, body, created_at FROM comments WHERE task_id = ?
+		 ORDER BY created_at, id`, taskID.String())
+	if err != nil {
+		return nil, fmt.Errorf("list comments: %w", err)
+	}
+	defer rows.Close()
+
+	comments := []domain.Comment{}
+	for rows.Next() {
+		var (
+			rawID, rawTask, author, body string
+			createdAt                    int64
+		)
+		if err := rows.Scan(&rawID, &rawTask, &author, &body, &createdAt); err != nil {
+			return nil, fmt.Errorf("scan comment: %w", err)
+		}
+		id, err := uuid.Parse(rawID)
+		if err != nil {
+			return nil, fmt.Errorf("parse comment id: %w", err)
+		}
+		parsedTaskID, err := uuid.Parse(rawTask)
+		if err != nil {
+			return nil, fmt.Errorf("parse comment task id: %w", err)
+		}
+		comments = append(comments, domain.Comment{
+			ID:        id,
+			TaskID:    parsedTaskID,
+			Author:    domain.ActorKind(author),
+			Body:      body,
+			CreatedAt: fromUnix(createdAt),
+		})
+	}
+	return comments, rows.Err()
+}
+
 func scanProject(scan func(dest ...any) error) (*domain.Project, error) {
 	var (
 		rawID, code, name    string
