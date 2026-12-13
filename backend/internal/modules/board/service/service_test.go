@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -589,7 +590,15 @@ func boolPtr(v bool) *bool { return &v }
 
 func newBoardService(clock fixedClock) *service.Service {
 	repo := newFakeRepo()
-	return service.New(repo, repo, repo).WithClock(clock)
+	return service.New(repo, repo, repo, &eventRecorder{}).WithClock(clock)
+}
+
+// newBoardServiceWithEvents builds a service whose broadcasts land in a
+// recorder the test can inspect.
+func newBoardServiceWithEvents(clock fixedClock) (*service.Service, *eventRecorder) {
+	repo := newFakeRepo()
+	recorder := &eventRecorder{}
+	return service.New(repo, repo, repo, recorder).WithClock(clock), recorder
 }
 
 // auditsFor returns the audit events recorded for one task reference.
@@ -941,5 +950,126 @@ func TestGetTaskDetailReturnsAncestorChainAndChildren(t *testing.T) {
 }
 
 func newBoardServiceWithRepo(f *fakeRepo, clock fixedClock) *service.Service {
-	return service.New(f, f, f).WithClock(clock)
+	return service.New(f, f, f, &eventRecorder{}).WithClock(clock)
+}
+
+// eventRecorder is an in-memory EventPublisher for service unit tests.
+type eventRecorder struct {
+	mu     sync.Mutex
+	events []domain.Event
+}
+
+func (r *eventRecorder) Publish(event domain.Event) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, event)
+}
+
+func (r *eventRecorder) all() []domain.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]domain.Event(nil), r.events...)
+}
+
+func TestCreateProjectBroadcastsProjectCreated(t *testing.T) {
+	// Arrange
+	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	svc, recorder := newBoardServiceWithEvents(fixedClock{t: now})
+	ctx := context.Background()
+
+	// Act
+	project, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
+	require.NoError(t, err)
+
+	// Assert
+	events := recorder.all()
+	require.Len(t, events, 1)
+	require.Equal(t, domain.EventKindProjectCreated, events[0].Kind)
+	require.Equal(t, project.ID.String(), events[0].ProjectID)
+	require.Equal(t, "PLOT", events[0].ProjectCode)
+	require.Empty(t, events[0].TaskID)
+	require.Empty(t, events[0].TaskIdentifier)
+	require.Equal(t, domain.ActorHuman, events[0].Actor)
+	require.Equal(t, domain.ViaWebUI, events[0].Via)
+	require.Equal(t, now, events[0].At)
+}
+
+func TestEveryTaskMutationBroadcastsAnEvent(t *testing.T) {
+	// Arrange
+	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+	svc, recorder := newBoardServiceWithEvents(fixedClock{t: now})
+	ctx := context.Background()
+	project, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
+	require.NoError(t, err)
+
+	// Act — one of every task mutation kind, through both surfaces.
+	agentTask, err := svc.CreateTask(ctx, humanMutation, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Agent work", ExecutionTarget: "AGENT"})
+	require.NoError(t, err)
+	child, err := svc.CreateTask(ctx, agentMutation, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Child", ParentRef: "PLOT-1"})
+	require.NoError(t, err)
+
+	_, err = svc.PatchTask(ctx, agentMutation, "PLOT-1", service.PatchTaskInput{Status: strPtr("IN_PROGRESS")})
+	require.NoError(t, err)
+	_, err = svc.PatchTask(ctx, humanMutation, "PLOT-1", service.PatchTaskInput{Title: strPtr("Renamed")})
+	require.NoError(t, err)
+	_, err = svc.PatchTask(ctx, humanMutation, "PLOT-1", service.PatchTaskInput{ReadyForAgent: boolPtr(true)})
+	require.NoError(t, err)
+	_, err = svc.PatchTask(ctx, agentMutation, "PLOT-1", service.PatchTaskInput{BlockedBy: []string{"PLOT-2"}})
+	require.NoError(t, err)
+	_, err = svc.PatchTask(ctx, humanMutation, "PLOT-2", service.PatchTaskInput{ParentRef: strPtr("")})
+	require.NoError(t, err)
+	_, err = svc.AddComment(ctx, agentMutation, "PLOT-1", "agent note")
+	require.NoError(t, err)
+
+	// Assert — one event per mutation, in order, covering every kind the
+	// frontend hook invalidates on.
+	kinds := make([]string, 0)
+	for _, event := range recorder.all() {
+		kinds = append(kinds, event.Kind)
+	}
+	require.Equal(t, []string{
+		domain.EventKindProjectCreated,
+		domain.AuditActionTaskCreated,
+		domain.AuditActionTaskCreated,
+		domain.AuditActionStatusChange,
+		domain.AuditActionTaskUpdated,
+		domain.AuditActionReadyApproved,
+		domain.AuditActionBlockedChange,
+		domain.AuditActionParentChange,
+		domain.AuditActionComment,
+	}, kinds)
+
+	// Every event is scoped to the right project and task.
+	events := recorder.all()
+	require.Equal(t, project.ID.String(), events[0].ProjectID)
+	require.Equal(t, "PLOT", events[1].ProjectCode)
+	require.Equal(t, agentTask.Task.ID.String(), events[1].TaskID)
+	require.Equal(t, "PLOT-1", events[1].TaskIdentifier)
+	require.Equal(t, child.Task.ID.String(), events[2].TaskID)
+	require.Equal(t, "PLOT-2", events[2].TaskIdentifier)
+
+	// Caller identity mirrors the audit event: actor and via travel along.
+	require.Equal(t, domain.ActorHuman, events[0].Actor)
+	require.Equal(t, domain.ViaWebUI, events[0].Via)
+	require.Equal(t, domain.ActorHuman, events[1].Actor)
+	require.Equal(t, domain.ViaWebUI, events[1].Via)
+	require.Equal(t, domain.ActorAgent, events[3].Actor)
+	require.Equal(t, domain.ViaMCP, events[3].Via)
+	require.Equal(t, domain.AuditActionReadyApproved, events[5].Kind)
+	require.Equal(t, domain.AuditActionParentChange, events[7].Kind)
+	require.Equal(t, "PLOT-2", events[7].TaskIdentifier)
+	require.Equal(t, now, events[len(events)-1].At)
+}
+
+func TestFailedMutationBroadcastsNothing(t *testing.T) {
+	// Arrange
+	svc, recorder := newBoardServiceWithEvents(fixedClock{t: time.Now()})
+	ctx := context.Background()
+
+	// Act
+	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "plot-1", Name: "Bad"})
+	requireAppError(t, err, domain.ErrInvalidProject.Code)
+
+	// Assert
+	require.Empty(t, recorder.all())
 }

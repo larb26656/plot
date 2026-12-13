@@ -20,6 +20,7 @@ import (
 	boardhttp "github.com/larb26656/plot/backend/internal/modules/board/adapter/http"
 	boardmcp "github.com/larb26656/plot/backend/internal/modules/board/adapter/mcp"
 	boardsqlite "github.com/larb26656/plot/backend/internal/modules/board/adapter/sqlite"
+	boarddomain "github.com/larb26656/plot/backend/internal/modules/board/domain"
 	boardsvc "github.com/larb26656/plot/backend/internal/modules/board/service"
 	noteshttp "github.com/larb26656/plot/backend/internal/modules/notes/adapter/http"
 	notessqlite "github.com/larb26656/plot/backend/internal/modules/notes/adapter/sqlite"
@@ -28,6 +29,7 @@ import (
 	"github.com/larb26656/plot/backend/internal/platform/database"
 	httpx "github.com/larb26656/plot/backend/internal/platform/http"
 	"github.com/larb26656/plot/backend/internal/platform/http/middleware"
+	"github.com/larb26656/plot/backend/internal/platform/pubsub"
 )
 
 // App owns the process-wide dependencies of the running API.
@@ -73,7 +75,8 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 	})
 
 	boardRepository := boardsqlite.NewRepository(pool)
-	boardService := boardsvc.New(boardRepository, boardRepository, boardRepository)
+	boardEvents := pubsub.NewBus[boarddomain.Event]()
+	boardService := boardsvc.New(boardRepository, boardRepository, boardRepository, boardEvents)
 	notesService := notessvc.New(notessqlite.NewRepository(pool))
 
 	r := httpx.NewRouter()
@@ -90,6 +93,7 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 
 	boardhttp.NewHandler(boardService).RegisterProjects(protected.Group("/projects"))
 	boardhttp.NewHandler(boardService).RegisterTasks(protected.Group("/tasks"))
+	boardhttp.NewEventsHandler(boardEvents).RegisterEvents(protected.Group("/events"))
 	noteshttp.NewHandler(notesService).RegisterRoutes(protected.Group("/notes"))
 
 	// The MCP endpoint is closed completely unless an API key is configured:

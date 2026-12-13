@@ -765,6 +765,30 @@
                 ]
             }
         },
+        "/api/v1/events": {
+            "get": {
+                "description": "Server-Sent Events stream of board mutations. Every event is\na JSON object with project_id, project_code, task_id,\ntask_identifier, kind, actor, via and at; kinds reuse the\naudit action names (plus project_created).",
+                "responses": {
+                    "200": {
+                        "content": {
+                            "text/event-stream": {
+                                "schema": {
+                                    "type": "string"
+                                }
+                            }
+                        },
+                        "description": "text/event-stream; each frame is `data: <json>\\\\n\\\\n`, with `: ping` keepalives"
+                    },
+                    "401": {
+                        "description": "Unauthorized"
+                    }
+                },
+                "summary": "Stream Board Events",
+                "tags": [
+                    "Board"
+                ]
+            }
+        },
         "/api/v1/notes": {
             "get": {
                 "responses": {

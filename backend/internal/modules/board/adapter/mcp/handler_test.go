@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -13,9 +14,11 @@ import (
 
 	boardmcp "github.com/larb26656/plot/backend/internal/modules/board/adapter/mcp"
 	boardsqlite "github.com/larb26656/plot/backend/internal/modules/board/adapter/sqlite"
+	boarddomain "github.com/larb26656/plot/backend/internal/modules/board/domain"
 	boardsvc "github.com/larb26656/plot/backend/internal/modules/board/service"
 	httpx "github.com/larb26656/plot/backend/internal/platform/http"
 	"github.com/larb26656/plot/backend/internal/platform/http/middleware"
+	"github.com/larb26656/plot/backend/internal/platform/pubsub"
 	"github.com/larb26656/plot/backend/internal/testkit"
 	mcptest "github.com/larb26656/plot/backend/internal/testkit/mcp"
 )
@@ -25,29 +28,30 @@ const (
 	testAPIKey    = "mcp-test-key"
 )
 
-func newBoardMCPHandler(t *testing.T) (http.Handler, *boardsvc.Service) {
+func newBoardServiceWithPool(t *testing.T) (*boardsvc.Service, *pubsub.Bus[boarddomain.Event]) {
 	t.Helper()
-	svc := newBoardServiceWithPool(t)
+	pool := testkit.NewDatabase(t)
+	repo := boardsqlite.NewRepository(pool)
+	bus := pubsub.NewBus[boarddomain.Event]()
+	return boardsvc.New(repo, repo, repo, bus), bus
+}
+
+func newBoardMCPHandler(t *testing.T) (http.Handler, *boardsvc.Service, *pubsub.Bus[boarddomain.Event]) {
+	t.Helper()
+	svc, bus := newBoardServiceWithPool(t)
 	r := httpx.NewRouter()
 	r.Any("/", middleware.Authenticate(testJWTSecret, testAPIKey), gin.WrapH(boardmcp.NewHandler(svc)))
-	return r, svc
+	return r, svc, bus
 }
 
 // newBoardMCPSession connects a real MCP client session over Streamable HTTP
 // with the API-key bearer token.
-func newBoardMCPSession(t *testing.T) (*mcp.ClientSession, *boardsvc.Service) {
+func newBoardMCPSession(t *testing.T) (*mcp.ClientSession, *boardsvc.Service, *pubsub.Bus[boarddomain.Event]) {
 	t.Helper()
-	handler, svc := newBoardMCPHandler(t)
+	handler, svc, bus := newBoardMCPHandler(t)
 	httpServer := httptest.NewServer(handler)
 	t.Cleanup(httpServer.Close)
-	return mcptest.ConnectURL(t, httpServer.URL, testAPIKey), svc
-}
-
-func newBoardServiceWithPool(t *testing.T) *boardsvc.Service {
-	t.Helper()
-	pool := testkit.NewDatabase(t)
-	repo := boardsqlite.NewRepository(pool)
-	return boardsvc.New(repo, repo, repo)
+	return mcptest.ConnectURL(t, httpServer.URL, testAPIKey), svc, bus
 }
 
 func seedProject(t *testing.T, svc *boardsvc.Service, code string) {
@@ -81,7 +85,7 @@ func callFailingTool(t *testing.T, session *mcp.ClientSession, name string, argu
 
 func TestMCPExposesOnlyBoardTools(t *testing.T) {
 	// Arrange
-	session, _ := newBoardMCPSession(t)
+	session, _, _ := newBoardMCPSession(t)
 
 	// Act
 	names := mcptest.ToolNames(t, session)
@@ -95,7 +99,7 @@ func TestMCPExposesOnlyBoardTools(t *testing.T) {
 
 func TestMCPSessionRequiresBearer(t *testing.T) {
 	// Arrange
-	handler, _ := newBoardMCPHandler(t)
+	handler, _, _ := newBoardMCPHandler(t)
 	httpServer := httptest.NewServer(handler)
 	t.Cleanup(httpServer.Close)
 
@@ -109,7 +113,7 @@ func TestMCPSessionRequiresBearer(t *testing.T) {
 
 func TestMCPCreateTaskAppliesSpecDefaults(t *testing.T) {
 	// Arrange
-	session, svc := newBoardMCPSession(t)
+	session, svc, _ := newBoardMCPSession(t)
 	seedProject(t, svc, "PLOT")
 
 	// Act
@@ -134,7 +138,7 @@ func TestMCPCreateTaskAppliesSpecDefaults(t *testing.T) {
 
 func TestMCPGetTaskReturnsAncestorsChildrenAndComments(t *testing.T) {
 	// Arrange
-	session, svc := newBoardMCPSession(t)
+	session, svc, _ := newBoardMCPSession(t)
 	seedProject(t, svc, "PLOT")
 	root := callTool[taskOut](t, session, "create_task", map[string]any{
 		"project":     "PLOT",
@@ -177,7 +181,7 @@ func TestMCPGetTaskReturnsAncestorsChildrenAndComments(t *testing.T) {
 
 func TestMCPListTasksAppliesFiltersAndSearch(t *testing.T) {
 	// Arrange
-	session, svc := newBoardMCPSession(t)
+	session, svc, _ := newBoardMCPSession(t)
 	seedProject(t, svc, "PLOT")
 	callTool[taskOut](t, session, "create_task", map[string]any{
 		"project":     "PLOT",
@@ -213,7 +217,7 @@ func TestMCPListTasksAppliesFiltersAndSearch(t *testing.T) {
 
 func TestMCPUpdateTaskMovesStatusUntilNeedsReview(t *testing.T) {
 	// Arrange
-	session, svc := newBoardMCPSession(t)
+	session, svc, _ := newBoardMCPSession(t)
 	seedProject(t, svc, "PLOT")
 	seed := callTool[taskOut](t, session, "create_task", map[string]any{
 		"project": "PLOT", "title": "In flight", "target": "AGENT",
@@ -238,7 +242,7 @@ func TestMCPUpdateTaskMovesStatusUntilNeedsReview(t *testing.T) {
 
 func TestMCPMutationsRejectHumanOnlyAttempts(t *testing.T) {
 	// Arrange
-	session, svc := newBoardMCPSession(t)
+	session, svc, _ := newBoardMCPSession(t)
 	seedProject(t, svc, "PLOT")
 	created := callTool[taskOut](t, session, "create_task", map[string]any{
 		"project": "PLOT", "title": "Agent work", "target": "AGENT",
@@ -259,7 +263,7 @@ func TestMCPMutationsRejectHumanOnlyAttempts(t *testing.T) {
 
 func TestMCPAddCommentAuthorsAsAgent(t *testing.T) {
 	// Arrange
-	session, svc := newBoardMCPSession(t)
+	session, svc, _ := newBoardMCPSession(t)
 	seedProject(t, svc, "PLOT")
 	task := callTool[taskOut](t, session, "create_task", map[string]any{
 		"project": "PLOT", "title": "Needs context",
@@ -279,7 +283,7 @@ func TestMCPAddCommentAuthorsAsAgent(t *testing.T) {
 
 func TestMCPUnknownTaskReferenceFails(t *testing.T) {
 	// Arrange
-	session, _ := newBoardMCPSession(t)
+	session, _, _ := newBoardMCPSession(t)
 
 	// Act
 	notFound := callFailingTool(t, session, "get_task", map[string]any{"task": "PLOT-99"})
@@ -302,7 +306,7 @@ type statusSchema struct {
 // ready_for_agent or move a task to DONE/WONTFIX.
 func TestMCPToolSchemasOmitHumanOnlyFields(t *testing.T) {
 	// Arrange
-	session, _ := newBoardMCPSession(t)
+	session, _, _ := newBoardMCPSession(t)
 
 	// Act
 	create := mcptest.RequireTool(t, session, "create_task")
@@ -362,3 +366,31 @@ type taskDetailOut struct {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+func TestMCPMutationBroadcastsAgentEvent(t *testing.T) {
+	// Arrange
+	session, svc, bus := newBoardMCPSession(t)
+	seedProject(t, svc, "PLOT")
+	sub := bus.Subscribe()
+	defer sub.Close()
+
+	// Act — an agent mutates a task through MCP.
+	callTool[taskOut](t, session, "create_task", map[string]any{
+		"project": "PLOT",
+		"title":   "Agent work",
+		"target":  "AGENT",
+	})
+
+	// Assert — the broadcast carries the agent identity and the fields the
+	// frontend hook keys invalidation on.
+	select {
+	case event := <-sub.Events():
+		require.Equal(t, boarddomain.AuditActionTaskCreated, event.Kind)
+		require.Equal(t, "PLOT", event.ProjectCode)
+		require.Equal(t, "PLOT-1", event.TaskIdentifier)
+		require.Equal(t, boarddomain.ActorAgent, event.Actor)
+		require.Equal(t, boarddomain.ViaMCP, event.Via)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the MCP mutation broadcast")
+	}
+}

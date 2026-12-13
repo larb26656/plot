@@ -2,7 +2,12 @@
 package http_test
 
 import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -10,8 +15,10 @@ import (
 
 	boardhttp "github.com/larb26656/plot/backend/internal/modules/board/adapter/http"
 	boardsqlite "github.com/larb26656/plot/backend/internal/modules/board/adapter/sqlite"
+	boarddomain "github.com/larb26656/plot/backend/internal/modules/board/domain"
 	boardsvc "github.com/larb26656/plot/backend/internal/modules/board/service"
 	httpx "github.com/larb26656/plot/backend/internal/platform/http"
+	"github.com/larb26656/plot/backend/internal/platform/pubsub"
 	"github.com/larb26656/plot/backend/internal/testkit"
 )
 
@@ -237,15 +244,24 @@ func TestListTasksFilters(t *testing.T) {
 }
 
 func newBoardRouter(t *testing.T) http.Handler {
+	router, _ := newBoardRouterWithEvents(t)
+	return router
+}
+
+// newBoardRouterWithEvents builds the router with the SSE route mounted and
+// returns the broadcast bus so tests can observe or wait for events.
+func newBoardRouterWithEvents(t *testing.T) (http.Handler, *pubsub.Bus[boarddomain.Event]) {
 	t.Helper()
 	pool := testkit.NewDatabase(t)
 	repo := boardsqlite.NewRepository(pool)
-	svc := boardsvc.New(repo, repo, repo)
+	bus := pubsub.NewBus[boarddomain.Event]()
+	svc := boardsvc.New(repo, repo, repo, bus)
 	r := httpx.NewRouter()
 	handler := boardhttp.NewHandler(svc)
 	handler.RegisterProjects(r.Group("/api/v1/projects"))
 	handler.RegisterTasks(r.Group("/api/v1/tasks"))
-	return r
+	boardhttp.NewEventsHandler(bus).RegisterEvents(r.Group("/api/v1/events"))
+	return r, bus
 }
 
 type projectData struct {
@@ -407,4 +423,107 @@ func seedProjectAndTask(t *testing.T, router http.Handler) {
 	t.Helper()
 	testkit.Request(t, router, http.MethodPost, "/api/v1/projects", map[string]string{"code": "PLOT", "name": "Plot"}, http.StatusCreated)
 	testkit.Request(t, router, http.MethodPost, "/api/v1/projects/PLOT/tasks", map[string]any{"title": "Work"}, http.StatusCreated)
+}
+
+func TestEventsStreamBroadcastsMutationsOverSSE(t *testing.T) {
+	// Arrange — router with the SSE route and a browser subscribed over
+	// real HTTP.
+	router, _ := newBoardRouterWithEvents(t)
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/events", nil)
+	require.NoError(t, err)
+	response, err := server.Client().Do(request)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	require.Equal(t, "text/event-stream", response.Header.Get("Content-Type"))
+
+	streamed := make(chan boarddomain.Event, 8)
+	go func() {
+		scanner := bufio.NewScanner(response.Body)
+		scanner.Buffer(make([]byte, 0, 64*1024), 64*1024)
+		var payload []byte
+		for scanner.Scan() {
+			line := scanner.Bytes()
+			switch {
+			case bytes.HasPrefix(line, []byte("data: ")):
+				payload = line[len("data: "):]
+			case len(line) == 0 && payload != nil:
+				var event boarddomain.Event
+				if json.Unmarshal(payload, &event) == nil {
+					streamed <- event
+				}
+				payload = nil
+			}
+		}
+	}()
+
+	// Act — mutate through REST while the stream is open.
+	testkit.Request(t, router, http.MethodPost, "/api/v1/projects", map[string]string{"code": "PLOT", "name": "Plot"}, http.StatusCreated)
+
+	// Assert — the project_created broadcast reaches the browser.
+	select {
+	case event := <-streamed:
+		require.Equal(t, boarddomain.EventKindProjectCreated, event.Kind)
+		require.Equal(t, "PLOT", event.ProjectCode)
+		require.NotEmpty(t, event.ProjectID)
+		require.Equal(t, boarddomain.ViaWebUI, event.Via)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the SSE event")
+	}
+}
+
+func TestEventsStreamCarriesTaskMutationForFrontendInvalidation(t *testing.T) {
+	// Arrange
+	router, _ := newBoardRouterWithEvents(t)
+	server := httptest.NewServer(router)
+	t.Cleanup(server.Close)
+	seedProjectAndTask(t, router)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/events", nil)
+	require.NoError(t, err)
+	response, err := server.Client().Do(request)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+
+	streamed := make(chan boarddomain.Event, 8)
+	go func() {
+		scanner := bufio.NewScanner(response.Body)
+		scanner.Buffer(make([]byte, 0, 64*1024), 64*1024)
+		var payload []byte
+		for scanner.Scan() {
+			line := scanner.Bytes()
+			switch {
+			case bytes.HasPrefix(line, []byte("data: ")):
+				payload = line[len("data: "):]
+			case len(line) == 0 && payload != nil:
+				var event boarddomain.Event
+				if json.Unmarshal(payload, &event) == nil {
+					streamed <- event
+				}
+				payload = nil
+			}
+		}
+	}()
+
+	// Act — change status through REST (same code path as kanban drag).
+	testkit.Request(t, router, http.MethodPatch, "/api/v1/tasks/PLOT-1", map[string]any{"status": "IN_PROGRESS"}, http.StatusOK)
+
+	// Assert — the event carries everything the frontend hook keys on:
+	// project code for the board keys, identifier for the detail page.
+	select {
+	case event := <-streamed:
+		require.Equal(t, boarddomain.AuditActionStatusChange, event.Kind)
+		require.Equal(t, "PLOT", event.ProjectCode)
+		require.Equal(t, "PLOT-1", event.TaskIdentifier)
+		require.NotEmpty(t, event.TaskID)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the SSE event")
+	}
 }

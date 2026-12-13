@@ -26,19 +26,26 @@ func (realClock) Now() time.Time { return time.Now().UTC() }
 
 // Service handles board invariants and persistence.
 type Service struct {
-	projects repository.ProjectRepository
-	tasks    repository.TaskRepository
-	activity repository.ActivityRepository
-	clock    Clock
+	projects  repository.ProjectRepository
+	tasks     repository.TaskRepository
+	activity  repository.ActivityRepository
+	publisher EventPublisher
+	clock     Clock
 }
 
-func New(projects repository.ProjectRepository, tasks repository.TaskRepository, activity repository.ActivityRepository) *Service {
-	return &Service{projects: projects, tasks: tasks, activity: activity, clock: realClock{}}
+// EventPublisher receives one broadcast per board mutation. *pubsub.Bus is
+// the production implementation; tests record events with a fake.
+type EventPublisher interface {
+	Publish(event domain.Event)
+}
+
+func New(projects repository.ProjectRepository, tasks repository.TaskRepository, activity repository.ActivityRepository, publisher EventPublisher) *Service {
+	return &Service{projects: projects, tasks: tasks, activity: activity, publisher: publisher, clock: realClock{}}
 }
 
 // WithClock overrides the clock (tests).
 func (s *Service) WithClock(clock Clock) *Service {
-	return &Service{projects: s.projects, tasks: s.tasks, activity: s.activity, clock: clock}
+	return &Service{projects: s.projects, tasks: s.tasks, activity: s.activity, publisher: s.publisher, clock: clock}
 }
 
 // Mutation identifies the caller of a board mutation: which kind of actor
@@ -95,6 +102,10 @@ func (s *Service) CreateProject(ctx context.Context, in CreateProjectInput) (*do
 	if err := s.projects.CreateProject(ctx, project); err != nil {
 		return nil, err
 	}
+	// Projects are created only through the Web UI, which Mutation{}'s
+	// caller defaults resolve to (WEB_UI → HUMAN).
+	caller := Mutation{}.resolve()
+	s.publisher.Publish(domain.NewEvent(project, nil, domain.EventKindProjectCreated, caller.Actor, caller.Via, s.clock.Now()))
 	return project, nil
 }
 
@@ -126,7 +137,7 @@ func (s *Service) CreateTask(ctx context.Context, mutation Mutation, in CreateTa
 	if err := s.applyBlockers(ctx, task, in.BlockedBy); err != nil {
 		return nil, err
 	}
-	if err := s.record(ctx, task.ID, caller, domain.AuditActionTaskCreated, ""); err != nil {
+	if err := s.record(ctx, task, caller, domain.AuditActionTaskCreated, ""); err != nil {
 		return nil, err
 	}
 	return singleTaskView(s, ctx, task)
@@ -250,12 +261,12 @@ func (s *Service) PatchTask(ctx context.Context, mutation Mutation, ref string, 
 		}
 		task.Rename(title, description, now)
 		if title != oldTitle {
-			if err := s.record(ctx, task.ID, caller, domain.AuditActionTaskUpdated, "title: "+oldTitle+" → "+title); err != nil {
+			if err := s.record(ctx, task, caller, domain.AuditActionTaskUpdated, "title: "+oldTitle+" → "+title); err != nil {
 				return nil, err
 			}
 		}
 		if description != oldDescription {
-			if err := s.record(ctx, task.ID, caller, domain.AuditActionTaskUpdated, "description updated"); err != nil {
+			if err := s.record(ctx, task, caller, domain.AuditActionTaskUpdated, "description updated"); err != nil {
 				return nil, err
 			}
 		}
@@ -269,7 +280,7 @@ func (s *Service) PatchTask(ctx context.Context, mutation Mutation, ref string, 
 		old := task.Status
 		task.SetStatus(status, now)
 		if status != old {
-			if err := s.record(ctx, task.ID, caller, domain.AuditActionStatusChange, string(old)+" → "+string(status)); err != nil {
+			if err := s.record(ctx, task, caller, domain.AuditActionStatusChange, string(old)+" → "+string(status)); err != nil {
 				return nil, err
 			}
 		}
@@ -283,7 +294,7 @@ func (s *Service) PatchTask(ctx context.Context, mutation Mutation, ref string, 
 		old := task.ExecutionTarget
 		task.SetExecutionTarget(target, now)
 		if target != old {
-			if err := s.record(ctx, task.ID, caller, domain.AuditActionTargetChange, string(old)+" → "+string(target)); err != nil {
+			if err := s.record(ctx, task, caller, domain.AuditActionTargetChange, string(old)+" → "+string(target)); err != nil {
 				return nil, err
 			}
 		}
@@ -303,7 +314,7 @@ func (s *Service) PatchTask(ctx context.Context, mutation Mutation, ref string, 
 		if !*in.ReadyForAgent {
 			action, detail = domain.AuditActionReadyRevoked, "ready: true → false"
 		}
-		if err := s.record(ctx, task.ID, caller, action, detail); err != nil {
+		if err := s.record(ctx, task, caller, action, detail); err != nil {
 			return nil, err
 		}
 	}
@@ -325,7 +336,7 @@ func (s *Service) PatchTask(ctx context.Context, mutation Mutation, ref string, 
 		}
 		if blockerSetsDiffer(oldBlockers, newBlockers) {
 			detail := "blockers: " + joinIdentifiers(oldBlockers) + " → " + joinIdentifiers(newBlockers)
-			if err := s.record(ctx, task.ID, caller, domain.AuditActionBlockedChange, detail); err != nil {
+			if err := s.record(ctx, task, caller, domain.AuditActionBlockedChange, detail); err != nil {
 				return nil, err
 			}
 		}
@@ -395,7 +406,7 @@ func (s *Service) reparent(ctx context.Context, task *domain.Task, caller Mutati
 	if err != nil {
 		return err
 	}
-	return s.record(ctx, task.ID, caller, domain.AuditActionParentChange, oldIdentifier+" → "+newIdentifier)
+	return s.record(ctx, task, caller, domain.AuditActionParentChange, oldIdentifier+" → "+newIdentifier)
 }
 
 func sameParent(old, new *uuid.UUID) bool {
@@ -561,7 +572,7 @@ func (s *Service) AddComment(ctx context.Context, mutation Mutation, taskRef, bo
 	if err := s.activity.CreateComment(ctx, comment); err != nil {
 		return nil, err
 	}
-	if err := s.record(ctx, task.ID, caller, domain.AuditActionComment, ""); err != nil {
+	if err := s.record(ctx, task, caller, domain.AuditActionComment, ""); err != nil {
 		return nil, err
 	}
 	return comment, nil
@@ -623,14 +634,27 @@ func activityTime(item ActivityItem) time.Time {
 	return item.Audit.CreatedAt
 }
 
-// record stores one audit event for the caller; a failed audit write fails
-// the mutation.
-func (s *Service) record(ctx context.Context, taskID uuid.UUID, caller Mutation, action, detail string) error {
-	event := caller.auditEvent(taskID, action, detail, s.clock.Now())
+// record stores one audit event for the caller and broadcasts the same
+// mutation to realtime listeners; a failed audit write fails the mutation,
+// while the broadcast is best effort (the audit log is the durable record).
+func (s *Service) record(ctx context.Context, task *domain.Task, caller Mutation, action, detail string) error {
+	event := caller.auditEvent(task.ID, action, detail, s.clock.Now())
 	if err := s.activity.CreateAuditEvent(ctx, event); err != nil {
 		return fmt.Errorf("record audit event: %w", err)
 	}
+	s.publish(ctx, task, caller, action)
 	return nil
+}
+
+// publish broadcasts one board mutation. The event carries the project id
+// and code so the frontend can invalidate exactly that project's keys, plus
+// the task id and identifier for the open detail page.
+func (s *Service) publish(ctx context.Context, task *domain.Task, caller Mutation, kind string) {
+	code := ""
+	if project, err := s.projects.GetProject(ctx, task.ProjectID); err == nil {
+		code = project.Code
+	}
+	s.publisher.Publish(domain.NewEvent(&domain.Project{ID: task.ProjectID, Code: code}, task, kind, caller.Actor, caller.Via, s.clock.Now()))
 }
 
 func (s *Service) resolveProject(ctx context.Context, ref string) (*domain.Project, error) {

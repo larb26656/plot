@@ -1,5 +1,6 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
 import { AppSidebar } from "#/components/layout/AppSidebar";
+import { useBoardEvents } from "#/hooks/useBoardEvents";
 import { useSidebarStore } from "#/stores/sidebar";
 
 export const Route = createFileRoute("/_app/_shell")({
@@ -7,6 +8,7 @@ export const Route = createFileRoute("/_app/_shell")({
 });
 
 function SidebarLayout() {
+	useBoardEvents();
 	const collapsed = useSidebarStore((state) => state.collapsed);
 	const toggleSidebar = useSidebarStore((state) => state.toggle);
 	return (

@@ -40,8 +40,27 @@ export type ApiResult<TData, TMeta = undefined> = {
 	meta?: TMeta;
 };
 
-function baseURL(): string {
+/** API base URL for the versioned endpoints, e.g. "/api/v1". */
+export function baseURL(): string {
 	return (import.meta.env.VITE_API_BASE_URL ?? "/api/v1").replace(/\/$/, "");
+}
+
+function authorization(): string | null {
+	const accessToken = getAccessToken();
+	const apiKey = import.meta.env.VITE_PLOT_API_KEY;
+	if (accessToken) {
+		return `Bearer ${accessToken}`;
+	}
+	return apiKey ? `Bearer ${apiKey}` : null;
+}
+
+/**
+ * Authorization headers for requests that cannot go through `api()` — e.g.
+ * the SSE stream, which consumes the raw body instead of a JSON envelope.
+ */
+export function authHeaders(): Record<string, string> {
+	const token = authorization();
+	return token ? { Authorization: token } : {};
 }
 
 function copyHeaders(input?: HeadersInit): Record<string, string> {
@@ -70,12 +89,9 @@ function withAuthHeaders(init?: RequestInit): RequestInit {
 		(key) => key.toLowerCase() === "authorization",
 	);
 	if (!hasAuthorization) {
-		const accessToken = getAccessToken();
-		const apiKey = import.meta.env.VITE_PLOT_API_KEY;
-		if (accessToken) {
-			headers.Authorization = `Bearer ${accessToken}`;
-		} else if (apiKey) {
-			headers.Authorization = `Bearer ${apiKey}`;
+		const token = authorization();
+		if (token) {
+			headers.Authorization = token;
 		}
 	}
 	return { ...init, headers };

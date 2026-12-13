@@ -1,5 +1,6 @@
 export type { ApiResult } from "./client";
-export { ApiError, api, isApiError } from "./client";
+export { ApiError, api, authHeaders, baseURL, isApiError } from "./client";
+export { type BoardEvent, createSSEParser, streamBoardEvents } from "./events";
 export type {
 	ActivityEvent,
 	Comment,
