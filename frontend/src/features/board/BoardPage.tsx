@@ -14,9 +14,10 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "#/components/ui/select";
-import { useCreateTask, useTasks } from "#/hooks/queries";
+import { useCreateTask, usePatchTask, useTasks } from "#/hooks/queries";
 import type { Task, TaskBlocker } from "#/lib/api";
 import { ReadyBadge, StatusBadge, TargetBadge } from "./badges";
+import { KanbanView } from "./KanbanView";
 import { STATUS_OPTIONS, TaskDialog, type TaskFormValues } from "./TaskDialog";
 
 type Filters = {
@@ -38,10 +39,18 @@ const EMPTY_FILTERS: Filters = {
 export function BoardPage({ code = "" }: { code?: string }) {
 	const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
 	const [dialogOpen, setDialogOpen] = useState(false);
+	const [view, setView] = useState<"list" | "kanban">("list");
 
 	const tasksQuery = useTasks({ project: code, ...filters });
 	const allTasksQuery = useTasks({ project: code });
 	const createTask = useCreateTask();
+	const patchTask = usePatchTask();
+
+	const moveTask = (ref: string, status: string) => {
+		patchTask.mutateAsync({ ref, values: { status } }).catch(() => {
+			// Errors surface via the toast; keep the board as-is.
+		});
+	};
 
 	const setFilter = (key: keyof Filters, value: string) => {
 		setFilters((current) => ({ ...current, [key]: value }));
@@ -88,6 +97,8 @@ export function BoardPage({ code = "" }: { code?: string }) {
 					filters={filters}
 					onFilter={setFilter}
 					onClear={() => setFilters(EMPTY_FILTERS)}
+					view={view}
+					onView={setView}
 				/>
 
 				{tasksQuery.isError ? (
@@ -120,6 +131,8 @@ export function BoardPage({ code = "" }: { code?: string }) {
 							</Button>
 						}
 					/>
+				) : view === "kanban" ? (
+					<KanbanView tasks={tasksQuery.data ?? []} onMoveStatus={moveTask} />
 				) : (
 					<TaskTable tasks={tasksQuery.data ?? []} />
 				)}
@@ -139,10 +152,14 @@ function FilterBar({
 	filters,
 	onFilter,
 	onClear,
+	view,
+	onView,
 }: {
 	filters: Filters;
 	onFilter: (key: keyof Filters, value: string) => void;
 	onClear: () => void;
+	view: "list" | "kanban";
+	onView: (view: "list" | "kanban") => void;
 }) {
 	const dirty = Object.values(filters).some(Boolean);
 	return (
@@ -151,6 +168,39 @@ function FilterBar({
 			aria-label="Task filters"
 			onSubmit={(event) => event.preventDefault()}
 		>
+			{/* biome-ignore lint/a11y/useSemanticElements: segmented view toggle */}
+			<div
+				role="group"
+				aria-label="Board view"
+				className="inline-flex overflow-hidden rounded-lg border"
+			>
+				<button
+					type="button"
+					aria-pressed={view === "list"}
+					aria-label="List view"
+					className={
+						view === "list"
+							? "bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+							: "bg-background px-3 py-1.5 text-sm text-muted-foreground"
+					}
+					onClick={() => onView("list")}
+				>
+					☰ List
+				</button>
+				<button
+					type="button"
+					aria-pressed={view === "kanban"}
+					aria-label="Kanban view"
+					className={
+						view === "kanban"
+							? "bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+							: "bg-background px-3 py-1.5 text-sm text-muted-foreground"
+					}
+					onClick={() => onView("kanban")}
+				>
+					▦ Kanban
+				</button>
+			</div>
 			<FilterSelect
 				label="Status"
 				value={filters.status}
