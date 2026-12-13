@@ -4,7 +4,7 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MobileNavigation } from "./MobileNavigation";
 
-const location = vi.hoisted(() => ({ pathname: "/" }));
+const location = vi.hoisted(() => ({ pathname: "/projects" }));
 vi.mock("@tanstack/react-router", () => ({
 	useLocation: ({ select }: { select: (value: typeof location) => string }) =>
 		select(location),
@@ -18,7 +18,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 beforeEach(() => {
-	location.pathname = "/";
+	location.pathname = "/projects";
 	vi.stubGlobal("scrollY", 0);
 	vi.stubGlobal("innerHeight", 600);
 	vi.spyOn(document.documentElement, "scrollHeight", "get").mockReturnValue(
@@ -71,19 +71,19 @@ test("keyboard focus reveals hidden links while retaining their tab order", () =
 	render(<MobileNavigation />);
 	scrollTo(100);
 	expect(hidden()).toBe(true);
-	const notes = screen.getByRole("link", { name: "Notes" });
-	fireEvent.focus(notes);
+	const projects = screen.getByRole("link", { name: "Projects" });
+	fireEvent.focus(projects);
 	expect(hidden()).toBe(false);
-	expect(notes.tabIndex).toBe(0);
+	expect(projects.tabIndex).toBe(0);
 });
 
 test("uses accessible names without visible labels and resets visibility when changing destinations", () => {
 	const { rerender } = render(<MobileNavigation />);
-	expect(screen.queryByText("Notes")).toBeNull();
+	expect(screen.queryByText("Projects")).toBeNull();
 	expect(
-		screen.getByRole("link", { name: "Notes" }).getAttribute("aria-current"),
+		screen.getByRole("link", { name: "Projects" }).getAttribute("aria-current"),
 	).toBe("page");
-	expect(screen.getAllByRole("link")).toHaveLength(2);
+	expect(screen.getAllByRole("link")).toHaveLength(1);
 	scrollTo(100);
 	expect(hidden()).toBe(true);
 	location.pathname = "/settings";
@@ -91,11 +91,11 @@ test("uses accessible names without visible labels and resets visibility when ch
 	expect(hidden()).toBe(false);
 	expect(screen.queryByText("Settings")).toBeNull();
 	expect(
-		screen.getByRole("link", { name: "Notes" }).getAttribute("aria-current"),
+		screen.getByRole("link", { name: "Projects" }).getAttribute("aria-current"),
 	).toBeNull();
-	expect(screen.getByRole("link", { name: "Notes" }).getAttribute("href")).toBe(
-		"/",
-	);
+	expect(
+		screen.getByRole("link", { name: "Projects" }).getAttribute("href"),
+	).toBe("/projects");
 });
 
 test("removes the scroll listener on unmount", () => {

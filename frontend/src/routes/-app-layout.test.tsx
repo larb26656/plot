@@ -27,7 +27,7 @@ beforeEach(() => {
 	document.head.appendChild(style);
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async () => okJson({ notes: [] })),
+		vi.fn(async () => okJson({ projects: [] })),
 	);
 });
 
@@ -64,11 +64,11 @@ function mainNavigation() {
 	return screen.queryAllByRole("navigation", { name: "Main navigation" });
 }
 
-test("shows the shell on the notes index", async () => {
-	const router = renderAt("/");
+test("shows the shell on the projects index", async () => {
+	const router = renderAt("/projects");
 
-	expect(await screen.findByText("No notes yet")).toBeTruthy();
-	await waitFor(() => expect(router.state.location.pathname).toBe("/"));
+	expect(await screen.findByText("No projects yet")).toBeTruthy();
+	await waitFor(() => expect(router.state.location.pathname).toBe("/projects"));
 
 	setViewport("mobile");
 	expect(screen.queryByRole("complementary")).toBeNull();

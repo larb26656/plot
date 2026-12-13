@@ -22,9 +22,6 @@ import (
 	boardsqlite "github.com/larb26656/plot/backend/internal/modules/board/adapter/sqlite"
 	boarddomain "github.com/larb26656/plot/backend/internal/modules/board/domain"
 	boardsvc "github.com/larb26656/plot/backend/internal/modules/board/service"
-	noteshttp "github.com/larb26656/plot/backend/internal/modules/notes/adapter/http"
-	notessqlite "github.com/larb26656/plot/backend/internal/modules/notes/adapter/sqlite"
-	notessvc "github.com/larb26656/plot/backend/internal/modules/notes/service"
 	"github.com/larb26656/plot/backend/internal/platform/apidocs"
 	"github.com/larb26656/plot/backend/internal/platform/database"
 	httpx "github.com/larb26656/plot/backend/internal/platform/http"
@@ -77,7 +74,6 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 	boardRepository := boardsqlite.NewRepository(pool)
 	boardEvents := pubsub.NewBus[boarddomain.Event]()
 	boardService := boardsvc.New(boardRepository, boardRepository, boardRepository, pool, boardEvents)
-	notesService := notessvc.New(notessqlite.NewRepository(pool))
 
 	r := httpx.NewRouter()
 	httpx.ServeWeb(r, cfg.WebRoot)
@@ -94,7 +90,6 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 	boardhttp.NewHandler(boardService).RegisterProjects(protected.Group("/projects"))
 	boardhttp.NewHandler(boardService).RegisterTasks(protected.Group("/tasks"))
 	boardhttp.NewEventsHandler(boardEvents).RegisterEvents(protected.Group("/events"))
-	noteshttp.NewHandler(notesService).RegisterRoutes(protected.Group("/notes"))
 
 	// The MCP endpoint is closed completely unless an API key is configured:
 	// without one there is no way to authenticate an agent, so /mcp is never

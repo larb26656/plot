@@ -1,6 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { NotesPage } from "#/features/notes/NotesPage";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 
 export const Route = createFileRoute("/_app/_shell/_main/")({
-	component: NotesPage,
+	component: () => <Navigate to="/projects" />,
 });

@@ -2,12 +2,6 @@
 
 Terms used across the Plot codebase. Use these words; avoid the listed synonyms.
 
-## Note
-
-A single saved item with a `title` (required, at most 200 characters) and an optional Markdown `body`. The example module that demonstrates every backend and frontend layer.
-
-Avoid: memo, document, snippet.
-
 ## Session
 
 One login of the **user** on a particular client. Owns rotating opaque refresh tokens; revocation ends it.
