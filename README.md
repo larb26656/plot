@@ -55,10 +55,34 @@ The backend reads environment variables; defaults are in [backend/.env.example](
 | `PLOT_JWT_SECRET` | _(required)_ | HS256 secret for access JWTs |
 | `PLOT_ACCESS_TTL` | `15m` | Access token lifetime |
 | `PLOT_REFRESH_TTL` | `168h` | Refresh token / Session lifetime |
-| `PLOT_API_KEY` | _(empty)_ | Optional shared Bearer for `/api/v1` (scripts); empty = JWT login only |
+| `PLOT_API_KEY` | _(empty)_ | Optional shared Bearer for `/api/v1` (scripts); empty = JWT login only. Also gates `/mcp` — empty means `/mcp` is not mounted at all |
 | `VITE_API_PROXY_TARGET` | `http://localhost:8080` | Backend target for the Vite development proxy |
 | `VITE_API_BASE_URL` | `/api/v1` | Frontend API base URL |
 | `VITE_PLOT_API_KEY` | _(empty)_ | Optional: same secret as `PLOT_API_KEY` for non-login clients |
+
+## Connecting an AI agent over MCP
+
+When `PLOT_API_KEY` is set, the backend exposes the task board to AI agents over MCP at `<host>/mcp` (Streamable HTTP, stateless, JSON responses). The endpoint is gated by the same Bearer secret as `/api/v1`: send `Authorization: Bearer $PLOT_API_KEY`. If `PLOT_API_KEY` is empty, `/mcp` is not mounted at all.
+
+Generic client configuration (TOML, e.g. Codex):
+
+```toml
+[mcp_servers.plot]
+url = "<host>/mcp"
+authorization = "Bearer <PLOT_API_KEY>"
+```
+
+Or with any client that supports headers (e.g. Claude Code `claude mcp add`):
+
+```json
+{
+  "type": "http",
+  "url": "<host>/mcp",
+  "headers": { "Authorization": "Bearer <PLOT_API_KEY>" }
+}
+```
+
+Available tools: `list_projects`, `list_tasks` (filters + `q` search), `get_task` (returns the ancestor chain, child tasks, and comments), `create_task`, `update_task`, and `add_comment`. MCP calls act as the AGENT actor: they cannot set `ready_for_agent` or close a task (`DONE`/`WONTFIX`) — those stay human-only in the Web UI, and the tool schemas omit them entirely.
 
 ## Development
 

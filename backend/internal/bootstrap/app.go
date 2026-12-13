@@ -18,6 +18,7 @@ import (
 	authsqlite "github.com/larb26656/plot/backend/internal/modules/auth/adapter/sqlite"
 	authsvc "github.com/larb26656/plot/backend/internal/modules/auth/service"
 	boardhttp "github.com/larb26656/plot/backend/internal/modules/board/adapter/http"
+	boardmcp "github.com/larb26656/plot/backend/internal/modules/board/adapter/mcp"
 	boardsqlite "github.com/larb26656/plot/backend/internal/modules/board/adapter/sqlite"
 	boardsvc "github.com/larb26656/plot/backend/internal/modules/board/service"
 	noteshttp "github.com/larb26656/plot/backend/internal/modules/notes/adapter/http"
@@ -90,6 +91,18 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 	boardhttp.NewHandler(boardService).RegisterProjects(protected.Group("/projects"))
 	boardhttp.NewHandler(boardService).RegisterTasks(protected.Group("/tasks"))
 	noteshttp.NewHandler(notesService).RegisterRoutes(protected.Group("/notes"))
+
+	// The MCP endpoint is closed completely unless an API key is configured:
+	// without one there is no way to authenticate an agent, so /mcp is never
+	// mounted.
+	if cfg.APIKey != "" {
+		mcpServer := boardmcp.NewServer()
+		boardmcp.RegisterTools(mcpServer, boardService)
+		r.Any("/mcp", middleware.Authenticate(cfg.Auth.JWTSecret, cfg.APIKey),
+			gin.WrapH(boardmcp.NewStreamableHandler(mcpServer)))
+	} else {
+		slog.Info("PLOT_API_KEY is not set; /mcp is not mounted")
+	}
 
 	return &App{Pool: pool, Router: r}, nil
 }
