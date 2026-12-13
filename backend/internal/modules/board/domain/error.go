@@ -28,5 +28,14 @@ var ErrTaskDepth = apperr.Definition{Kind: apperr.KindInvalid, Code: "TASK_DEPTH
 // ErrBlockerNotFound identifies a referenced blocker Task that is missing.
 var ErrBlockerNotFound = apperr.Definition{Kind: apperr.KindNotFound, Code: "BLOCKER_NOT_FOUND"}
 
+// ErrHumanOnlyChange identifies a mutation that only a human caller may
+// perform: closing a task (DONE/WONTFIX) or approving agent readiness.
+// ADR-0013 gives agents no authority over the human-only board gates.
+var ErrHumanOnlyChange = apperr.Definition{Kind: apperr.KindForbidden, Code: "HUMAN_ONLY_CHANGE"}
+
 // ErrInvalidComment identifies a Comment payload that fails validation.
 var ErrInvalidComment = apperr.Definition{Kind: apperr.KindInvalid, Code: "INVALID_COMMENT"}
+
+// ErrTaskIdentifierTaken identifies a Task identifier that already exists
+// within its Project.
+var ErrTaskIdentifierTaken = apperr.Definition{Kind: apperr.KindConflict, Code: "TASK_IDENTIFIER_TAKEN"}

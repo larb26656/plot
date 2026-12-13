@@ -32,7 +32,9 @@ export function invalidateBoardEvent(
 	}
 	// Board list + kanban share the project's task-list keys. TanStack
 	// matches key prefixes element-wise, so a partial filter object never
-	// matches; select the project's lists by predicate instead.
+	// matches; select the project's lists by predicate instead. TaskDetailView
+	// keys its list by the project UUID, the board pages by the project code,
+	// so either shape must match.
 	void queryClient.invalidateQueries({
 		queryKey: taskKeys.all,
 		predicate: (query: { queryKey: readonly unknown[] }) => {
@@ -43,7 +45,8 @@ export function invalidateBoardEvent(
 				filters !== null &&
 				!Array.isArray(filters) &&
 				"project" in filters &&
-				filters.project === event.project_code
+				(filters.project === event.project_code ||
+					filters.project === event.project_id)
 			);
 		},
 	});

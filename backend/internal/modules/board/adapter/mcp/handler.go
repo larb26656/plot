@@ -281,19 +281,10 @@ func (t *boardTools) getTask(ctx context.Context, _ *mcp.CallToolRequest, in get
 		return nil, taskDetailOutput{}, err
 	}
 
-	// Ancestor chain: walk parent identifiers up, then present root first.
-	ancestors := []taskOutput{}
-	current := view
-	for current.ParentIdentifier != "" {
-		parent, err := t.svc.GetTask(ctx, current.ParentIdentifier)
-		if err != nil {
-			return nil, taskDetailOutput{}, err
-		}
-		ancestors = append(ancestors, toTaskOutput(*parent))
-		current = parent
-	}
-	for i, j := 0, len(ancestors)-1; i < j; i, j = i+1, j-1 {
-		ancestors[i], ancestors[j] = ancestors[j], ancestors[i]
+	// Ancestor chain comes pre-walked from the service (root → parent).
+	ancestors := make([]taskOutput, 0, len(view.Ancestors))
+	for _, ancestor := range view.Ancestors {
+		ancestors = append(ancestors, toTaskOutput(service.TaskView{Task: ancestor}))
 	}
 
 	children, err := t.svc.ListTasks(ctx, service.TaskQuery{ParentRef: view.Task.Identifier})

@@ -47,15 +47,16 @@ func ParseVia(raw string) (Via, error) {
 
 // Audit action names stored in audit_events.action.
 const (
-	AuditActionTaskCreated   = "task_created"
-	AuditActionStatusChange  = "status_change"
-	AuditActionReadyApproved = "ready_approved"
-	AuditActionReadyRevoked  = "ready_revoked"
-	AuditActionTargetChange  = "target_change"
-	AuditActionParentChange  = "parent_change"
-	AuditActionBlockedChange = "blocked_change"
-	AuditActionTaskUpdated   = "task_updated"
-	AuditActionComment       = "comment"
+	AuditActionTaskCreated    = "task_created"
+	AuditActionStatusChange   = "status_change"
+	AuditActionReadyApproved  = "ready_approved"
+	AuditActionReadyRevoked   = "ready_revoked"
+	AuditActionTargetChange   = "target_change"
+	AuditActionParentChange   = "parent_change"
+	AuditActionBlockedChange  = "blocked_change"
+	AuditActionTaskUpdated    = "task_updated"
+	AuditActionComment        = "comment"
+	AuditActionProjectCreated = "project_created"
 )
 
 // Comment is an immutable Markdown note attached to a Task.

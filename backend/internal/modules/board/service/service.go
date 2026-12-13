@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/larb26656/plot/backend/internal/modules/board/domain"
 	"github.com/larb26656/plot/backend/internal/modules/board/repository"
+	"github.com/larb26656/plot/backend/internal/platform/database"
 )
 
 // Clock supplies the current time for board timestamps.
@@ -29,6 +31,7 @@ type Service struct {
 	projects  repository.ProjectRepository
 	tasks     repository.TaskRepository
 	activity  repository.ActivityRepository
+	db        database.Transactor
 	publisher EventPublisher
 	clock     Clock
 }
@@ -39,13 +42,13 @@ type EventPublisher interface {
 	Publish(event domain.Event)
 }
 
-func New(projects repository.ProjectRepository, tasks repository.TaskRepository, activity repository.ActivityRepository, publisher EventPublisher) *Service {
-	return &Service{projects: projects, tasks: tasks, activity: activity, publisher: publisher, clock: realClock{}}
+func New(projects repository.ProjectRepository, tasks repository.TaskRepository, activity repository.ActivityRepository, db database.Transactor, publisher EventPublisher) *Service {
+	return &Service{projects: projects, tasks: tasks, activity: activity, db: db, publisher: publisher, clock: realClock{}}
 }
 
 // WithClock overrides the clock (tests).
 func (s *Service) WithClock(clock Clock) *Service {
-	return &Service{projects: s.projects, tasks: s.tasks, activity: s.activity, publisher: s.publisher, clock: clock}
+	return &Service{projects: s.projects, tasks: s.tasks, activity: s.activity, db: s.db, publisher: s.publisher, clock: clock}
 }
 
 // Mutation identifies the caller of a board mutation: which kind of actor
@@ -79,9 +82,24 @@ func (m Mutation) auditEvent(taskID uuid.UUID, action, detail string, now time.T
 
 var projectCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,15}$`)
 
-// CreateProject validates and stores a new Project. The code is set once
-// and cannot change afterwards.
+// CreateProject validates and stores a new Project in one transaction,
+// recording a project-scoped audit event (task_id NULL) and broadcasting
+// the SSE event only after the commit. The code is set once and cannot
+// change afterwards.
 func (s *Service) CreateProject(ctx context.Context, in CreateProjectInput) (*domain.Project, error) {
+	var project *domain.Project
+	err := s.db.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		project, err = s.createProject(ctx, in)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return project, nil
+}
+
+func (s *Service) createProject(ctx context.Context, in CreateProjectInput) (*domain.Project, error) {
 	code := strings.ToUpper(strings.TrimSpace(in.Code))
 	name := strings.TrimSpace(in.Name)
 	switch {
@@ -100,12 +118,14 @@ func (s *Service) CreateProject(ctx context.Context, in CreateProjectInput) (*do
 	}
 	project := domain.NewProject(code, name, s.clock.Now())
 	if err := s.projects.CreateProject(ctx, project); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create project: %w", err)
 	}
 	// Projects are created only through the Web UI, which Mutation{}'s
 	// caller defaults resolve to (WEB_UI → HUMAN).
 	caller := Mutation{}.resolve()
-	s.publisher.Publish(domain.NewEvent(project, nil, domain.EventKindProjectCreated, caller.Actor, caller.Via, s.clock.Now()))
+	if err := s.recordProject(ctx, project, caller, domain.AuditActionProjectCreated, "code: "+project.Code); err != nil {
+		return nil, err
+	}
 	return project, nil
 }
 
@@ -115,9 +135,23 @@ func (s *Service) ListProjects(ctx context.Context) ([]domain.Project, error) {
 }
 
 // CreateTask validates and stores a new Task with the spec defaults
-// (BACKLOG / ready=false) and a fresh per-project identifier, then records
-// a task_created audit event for the caller.
+// (BACKLOG / ready=false) and a fresh per-project identifier inside one
+// transaction (task row, blockers, audit event), broadcasting after the
+// commit.
 func (s *Service) CreateTask(ctx context.Context, mutation Mutation, in CreateTaskInput) (*TaskView, error) {
+	var view *TaskView
+	err := s.db.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		view, err = s.createTask(ctx, mutation, in)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return view, nil
+}
+
+func (s *Service) createTask(ctx context.Context, mutation Mutation, in CreateTaskInput) (*TaskView, error) {
 	caller := mutation.resolve()
 	project, err := s.resolveProject(ctx, in.ProjectCode)
 	if err != nil {
@@ -132,7 +166,7 @@ func (s *Service) CreateTask(ctx context.Context, mutation Mutation, in CreateTa
 		return nil, err
 	}
 	if err := s.tasks.CreateTask(ctx, task); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create task: %w", err)
 	}
 	if err := s.applyBlockers(ctx, task, in.BlockedBy); err != nil {
 		return nil, err
@@ -206,7 +240,7 @@ func (s *Service) GetTask(ctx context.Context, ref string) (*TaskView, error) {
 	view.Ancestors = s.ancestors(ctx, task)
 	children, err := s.tasks.ListTasks(ctx, repository.TaskFilter{ParentID: &task.ID})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list child tasks: %w", err)
 	}
 	view.Children = children
 	return view, nil
@@ -231,12 +265,39 @@ func (s *Service) ancestors(ctx context.Context, task *domain.Task) []domain.Tas
 	return chain
 }
 
-// PatchTask applies the supplied changes to one Task, enforcing every invariant:
-// identifier stays immutable, HUMAN tasks cannot be ready, re-parenting
-// prevents cycles and stays within three levels. Every field that actually
-// changes emits an audit event with the old→new detail.
+// PatchTask applies the supplied changes to one Task inside one transaction,
+// enforcing every invariant: identifier stays immutable, HUMAN tasks cannot
+// be ready, re-parenting prevents cycles and stays within three levels, and
+// AGENT callers may not set the human-only gates (DONE/WONTFIX, readiness).
+// Every field that actually changes emits an audit event with the old→new
+// detail; broadcasts happen after the commit.
 func (s *Service) PatchTask(ctx context.Context, mutation Mutation, ref string, in PatchTaskInput) (*TaskView, error) {
+	var view *TaskView
+	err := s.db.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		view, err = s.patchTask(ctx, mutation, ref, in)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return view, nil
+}
+
+func (s *Service) patchTask(ctx context.Context, mutation Mutation, ref string, in PatchTaskInput) (*TaskView, error) {
 	caller := mutation.resolve()
+	if caller.Actor == domain.ActorAgent {
+		// Human-only gates (ADR-0013): agents close no tasks and approve no
+		// readiness, no matter which surface they call through.
+		if in.ReadyForAgent != nil && *in.ReadyForAgent {
+			return nil, domain.ErrHumanOnlyChange.New("ready_for_agent can only be set by a human through the Web UI")
+		}
+		if in.Status != nil {
+			if status, err := domain.ParseStatus(*in.Status); err == nil && status.Closed() {
+				return nil, domain.ErrHumanOnlyChange.New("status " + *in.Status + " can only be set by a human through the Web UI")
+			}
+		}
+	}
 	task, err := s.resolveTask(ctx, ref)
 	if err != nil {
 		return nil, err
@@ -320,19 +381,19 @@ func (s *Service) PatchTask(ctx context.Context, mutation Mutation, ref string, 
 	}
 
 	if err := s.tasks.UpdateTask(ctx, task); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("update task: %w", err)
 	}
 	if in.BlockedBy != nil {
 		oldBlockers, err := s.tasks.ListBlockers(ctx, task.ID)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list blockers: %w", err)
 		}
 		if err := s.applyBlockers(ctx, task, in.BlockedBy); err != nil {
 			return nil, err
 		}
 		newBlockers, err := s.tasks.ListBlockers(ctx, task.ID)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list blockers: %w", err)
 		}
 		if blockerSetsDiffer(oldBlockers, newBlockers) {
 			detail := "blockers: " + joinIdentifiers(oldBlockers) + " → " + joinIdentifiers(newBlockers)
@@ -387,7 +448,7 @@ func (s *Service) reparent(ctx context.Context, task *domain.Task, caller Mutati
 		chainDepth := s.depthOf(ctx, parent)
 		subtree, err := s.tasks.SubtreeDepth(ctx, task.ID)
 		if err != nil {
-			return err
+			return fmt.Errorf("measure subtree depth: %w", err)
 		}
 		if err := domain.ValidateParentChain(task.ProjectID, &task.ID, parent, chainDepth, subtree); err != nil {
 			return err
@@ -423,7 +484,7 @@ func (s *Service) taskIdentifier(ctx context.Context, id *uuid.UUID) (string, er
 	}
 	task, err := s.tasks.GetTask(ctx, *id)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("get task: %w", err)
 	}
 	return task.Identifier, nil
 }
@@ -497,7 +558,7 @@ func (s *Service) ListTasks(ctx context.Context, query TaskQuery) ([]TaskView, e
 	filter.Blocked = query.Blocked
 	tasks, err := s.tasks.ListTasks(ctx, filter)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("list tasks: %w", err)
 	}
 	return s.enrich(ctx, tasks, uuid.Nil)
 }
@@ -525,7 +586,7 @@ func (s *Service) enrich(ctx context.Context, tasks []domain.Task, only uuid.UUI
 	for id := range parentIDs {
 		parent, err := s.tasks.GetTask(ctx, id)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("get parent task: %w", err)
 		}
 		parents[id] = *parent
 	}
@@ -536,7 +597,7 @@ func (s *Service) enrich(ctx context.Context, tasks []domain.Task, only uuid.UUI
 		if only == uuid.Nil || task.ID == only {
 			blockers, err := s.tasks.ListBlockers(ctx, task.ID)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("list blockers: %w", err)
 			}
 			views[i].Blockers = blockers
 		}
@@ -554,8 +615,21 @@ func (s *Service) ListBlockers(ctx context.Context, ref string) ([]domain.Task, 
 }
 
 // AddComment appends an immutable Markdown comment to a Task and records a
-// comment audit event for the same caller.
+// comment audit event for the same caller, atomically.
 func (s *Service) AddComment(ctx context.Context, mutation Mutation, taskRef, body string) (*domain.Comment, error) {
+	var comment *domain.Comment
+	err := s.db.WithinTransaction(ctx, func(ctx context.Context) error {
+		var err error
+		comment, err = s.addComment(ctx, mutation, taskRef, body)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return comment, nil
+}
+
+func (s *Service) addComment(ctx context.Context, mutation Mutation, taskRef, body string) (*domain.Comment, error) {
 	caller := mutation.resolve()
 	task, err := s.resolveTask(ctx, taskRef)
 	if err != nil {
@@ -570,7 +644,7 @@ func (s *Service) AddComment(ctx context.Context, mutation Mutation, taskRef, bo
 	}
 	comment := domain.NewComment(task.ID, caller.Actor, trimmed, s.clock.Now())
 	if err := s.activity.CreateComment(ctx, comment); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create comment: %w", err)
 	}
 	if err := s.record(ctx, task, caller, domain.AuditActionComment, ""); err != nil {
 		return nil, err
@@ -634,16 +708,44 @@ func activityTime(item ActivityItem) time.Time {
 	return item.Audit.CreatedAt
 }
 
-// record stores one audit event for the caller and broadcasts the same
-// mutation to realtime listeners; a failed audit write fails the mutation,
-// while the broadcast is best effort (the audit log is the durable record).
+// record stores one audit event for the caller inside the caller's
+// transaction; a failed audit write fails the mutation. The broadcast is
+// registered with AfterCommit so listeners never observe an uncommitted
+// mutation, and stays best effort (the audit log is the durable record).
 func (s *Service) record(ctx context.Context, task *domain.Task, caller Mutation, action, detail string) error {
 	event := caller.auditEvent(task.ID, action, detail, s.clock.Now())
 	if err := s.activity.CreateAuditEvent(ctx, event); err != nil {
 		return fmt.Errorf("record audit event: %w", err)
 	}
-	s.publish(ctx, task, caller, action)
-	return nil
+	return s.afterCommit(ctx, func(ctx context.Context) {
+		s.publish(ctx, task, caller, action)
+	})
+}
+
+// recordProject stores one project-scoped audit event (task_id NULL) for
+// mutations that are not attached to a Task, and broadcasts after commit.
+func (s *Service) recordProject(ctx context.Context, project *domain.Project, caller Mutation, action, detail string) error {
+	event := caller.auditEvent(uuid.Nil, action, detail, s.clock.Now())
+	if err := s.activity.CreateAuditEvent(ctx, event); err != nil {
+		return fmt.Errorf("record audit event: %w", err)
+	}
+	return s.afterCommit(ctx, func(ctx context.Context) {
+		s.publisher.Publish(domain.NewEvent(project, nil, action, caller.Actor, caller.Via, s.clock.Now()))
+	})
+}
+
+// afterCommit runs fn once the ambient transaction commits. Without a
+// transaction (unit tests over in-memory fakes) fn runs immediately.
+func (s *Service) afterCommit(ctx context.Context, fn func(context.Context)) error {
+	err := database.AfterCommit(ctx, func(ctx context.Context) error {
+		fn(ctx)
+		return nil
+	})
+	if errors.Is(err, database.ErrNoTransaction) {
+		fn(ctx)
+		return nil
+	}
+	return err
 }
 
 // publish broadcasts one board mutation. The event carries the project id

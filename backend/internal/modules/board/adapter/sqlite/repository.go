@@ -97,7 +97,7 @@ func (r *Repository) CreateTask(ctx context.Context, task *domain.Task) error {
 		boolInt(task.ReadyForAgent), unix(task.CreatedAt), unix(task.UpdatedAt))
 	if err != nil {
 		if isUniqueViolation(err) {
-			return domain.ErrProjectCodeTaken.New("task identifier " + task.Identifier + " is already in use")
+			return domain.ErrTaskIdentifierTaken.New("task identifier " + task.Identifier + " is already in use")
 		}
 		return fmt.Errorf("create task: %w", err)
 	}
@@ -149,6 +149,18 @@ func (r *Repository) UpdateTask(ctx context.Context, task *domain.Task) error {
 const taskColumns = `t.id, t.project_id, t.parent_id, t.seq, t.identifier, t.title, t.description,
 	t.status, t.execution_target, t.ready_for_agent, t.created_at, t.updated_at`
 
+// closedStatuses holds every domain Status that closes a task, derived from
+// the enum so the SQL never hardcodes status literals.
+var closedStatuses = func() []string {
+	var out []string
+	for _, status := range domain.Statuses() {
+		if status.Closed() {
+			out = append(out, string(status))
+		}
+	}
+	return out
+}()
+
 func (r *Repository) ListTasks(ctx context.Context, filter repository.TaskFilter) ([]domain.Task, error) {
 	var conditions []string
 	var args []any
@@ -172,15 +184,20 @@ func (r *Repository) ListTasks(ctx context.Context, filter repository.TaskFilter
 		appendCondition(`t.ready_for_agent = ?`, boolInt(*filter.ReadyForAgent))
 	}
 	if filter.Blocked != nil {
-		operator, truth := "EXISTS", 1
+		operator := "EXISTS"
 		if !*filter.Blocked {
-			operator, truth = "NOT EXISTS", 1
+			operator = "NOT EXISTS"
 		}
+		// Closed statuses come from the domain enum; the SQL never hardcodes
+		// them.
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(closedStatuses)), ",")
 		conditions = append(conditions, fmt.Sprintf(
 			`%s (SELECT 1 FROM task_blockers b JOIN tasks bt ON bt.id = b.blocker_id
-				WHERE b.task_id = t.id AND bt.status NOT IN ('DONE', 'WONTFIX'))`,
-			operator))
-		_ = truth
+				WHERE b.task_id = t.id AND bt.status NOT IN (%s))`,
+			operator, placeholders))
+		for _, status := range closedStatuses {
+			args = append(args, status)
+		}
 	}
 	if query := strings.TrimSpace(filter.Query); query != "" {
 		pattern := "%" + strings.ToLower(query) + "%"
@@ -384,10 +401,15 @@ func (r *Repository) ListComments(ctx context.Context, taskID uuid.UUID) ([]doma
 }
 
 func (r *Repository) CreateAuditEvent(ctx context.Context, event *domain.AuditEvent) error {
+	// Project-scoped events carry no Task (uuid.Nil → NULL task_id).
+	var taskID any
+	if event.TaskID != uuid.Nil {
+		taskID = event.TaskID.String()
+	}
 	_, err := r.q.ExecContext(ctx,
 		`INSERT INTO audit_events (id, task_id, actor, via, action, detail, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		event.ID.String(), nullString(&event.TaskID), string(event.Actor),
+		event.ID.String(), taskID, string(event.Actor),
 		string(event.Via), event.Action, event.Detail, unix(event.CreatedAt))
 	if err != nil {
 		return fmt.Errorf("create audit event: %w", err)

@@ -65,6 +65,25 @@ describe("invalidateBoardEvent", () => {
 		expect(invalidated(taskKeys.list({ q: "no-project-filter" }))).toBe(false);
 	});
 
+	test("matches the detail page's list keyed by the project UUID too", () => {
+		// TaskDetailView keys its project task list by task.project (UUID).
+		seededKey(
+			taskKeys.list({
+				project: "11111111-1111-1111-1111-111111111111",
+			}),
+		);
+
+		invalidateBoardEvent(queryClient, boardEvent({}));
+
+		expect(
+			invalidated(
+				taskKeys.list({
+					project: "11111111-1111-1111-1111-111111111111",
+				}),
+			),
+		).toBe(true);
+	});
+
 	test("invalidates the task detail page and its activity", () => {
 		seededKey(taskKeys.detail("PLOT-4"));
 		seededKey(taskKeys.comments("PLOT-4"));

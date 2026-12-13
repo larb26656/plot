@@ -2,7 +2,6 @@ package service_test
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -83,7 +82,7 @@ func (f *fakeRepo) NextSeq(_ context.Context, projectID uuid.UUID) (int, error) 
 func (f *fakeRepo) CreateTask(_ context.Context, task *domain.Task) error {
 	for _, existing := range f.tasks {
 		if existing.Identifier == task.Identifier {
-			return fmt.Errorf("UNIQUE constraint failed: tasks.identifier")
+			return domain.ErrTaskIdentifierTaken.New("duplicate identifier")
 		}
 	}
 	f.tasks[task.ID] = task
@@ -588,9 +587,17 @@ func strPtr(v string) *string { return &v }
 
 func boolPtr(v bool) *bool { return &v }
 
+// fakeTransactor runs the work immediately without any ambient transaction,
+// so AfterCommit hooks fire inline (mirrors the unit-test path).
+type fakeTransactor struct{}
+
+func (fakeTransactor) WithinTransaction(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
 func newBoardService(clock fixedClock) *service.Service {
 	repo := newFakeRepo()
-	return service.New(repo, repo, repo, &eventRecorder{}).WithClock(clock)
+	return service.New(repo, repo, repo, fakeTransactor{}, &eventRecorder{}).WithClock(clock)
 }
 
 // newBoardServiceWithEvents builds a service whose broadcasts land in a
@@ -598,7 +605,7 @@ func newBoardService(clock fixedClock) *service.Service {
 func newBoardServiceWithEvents(clock fixedClock) (*service.Service, *eventRecorder) {
 	repo := newFakeRepo()
 	recorder := &eventRecorder{}
-	return service.New(repo, repo, repo, recorder).WithClock(clock), recorder
+	return service.New(repo, repo, repo, fakeTransactor{}, recorder).WithClock(clock), recorder
 }
 
 // auditsFor returns the audit events recorded for one task reference.
@@ -950,7 +957,12 @@ func TestGetTaskDetailReturnsAncestorChainAndChildren(t *testing.T) {
 }
 
 func newBoardServiceWithRepo(f *fakeRepo, clock fixedClock) *service.Service {
-	return service.New(f, f, f, &eventRecorder{}).WithClock(clock)
+	return service.New(f, f, f, fakeTransactor{}, &eventRecorder{}).WithClock(clock)
+}
+
+// newBoardServiceWithRepos builds a service over custom repository fakes.
+func newBoardServiceWithRepos(projects repository.ProjectRepository, tasks repository.TaskRepository, activity repository.ActivityRepository, clock fixedClock) *service.Service {
+	return service.New(projects, tasks, activity, fakeTransactor{}, &eventRecorder{}).WithClock(clock)
 }
 
 // eventRecorder is an in-memory EventPublisher for service unit tests.
@@ -1072,4 +1084,94 @@ func TestFailedMutationBroadcastsNothing(t *testing.T) {
 
 	// Assert
 	require.Empty(t, recorder.all())
+}
+
+func TestPatchTaskRejectsHumanOnlyGatesForAgent(t *testing.T) {
+	// Arrange
+	svc := newBoardService(fixedClock{t: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)})
+	ctx := context.Background()
+	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
+	require.NoError(t, err)
+	_, err = svc.CreateTask(ctx, agentMutation, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Agent work", ExecutionTarget: "AGENT"})
+	require.NoError(t, err)
+	done := string(domain.StatusDone)
+	wontfix := string(domain.StatusWontfix)
+	ready := true
+
+	// Act / Assert: closing a task is human-only, readiness approval too.
+	_, err = svc.PatchTask(ctx, agentMutation, "PLOT-1", service.PatchTaskInput{Status: &done})
+	requireAppError(t, err, domain.ErrHumanOnlyChange.Code)
+	_, err = svc.PatchTask(ctx, agentMutation, "PLOT-1", service.PatchTaskInput{Status: &wontfix})
+	requireAppError(t, err, domain.ErrHumanOnlyChange.Code)
+	_, err = svc.PatchTask(ctx, agentMutation, "PLOT-1", service.PatchTaskInput{ReadyForAgent: &ready})
+	requireAppError(t, err, domain.ErrHumanOnlyChange.Code)
+
+	// Non-closed statuses stay open to agents.
+	inProgress := string(domain.StatusInProgress)
+	_, err = svc.PatchTask(ctx, agentMutation, "PLOT-1", service.PatchTaskInput{Status: &inProgress})
+	require.NoError(t, err)
+}
+
+func TestPatchTaskAllowsHumanOnlyGatesForHuman(t *testing.T) {
+	// Arrange
+	svc := newBoardService(fixedClock{t: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)})
+	ctx := context.Background()
+	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
+	require.NoError(t, err)
+	_, err = svc.CreateTask(ctx, humanMutation, service.CreateTaskInput{ProjectCode: "PLOT", Title: "Agent work", ExecutionTarget: "AGENT"})
+	require.NoError(t, err)
+	done := string(domain.StatusDone)
+	ready := true
+
+	// Act
+	updated, err := svc.PatchTask(ctx, humanMutation, "PLOT-1", service.PatchTaskInput{ReadyForAgent: &ready})
+	require.NoError(t, err)
+	require.True(t, updated.Task.ReadyForAgent)
+	updated, err = svc.PatchTask(ctx, humanMutation, "PLOT-1", service.PatchTaskInput{Status: &done})
+	require.NoError(t, err)
+
+	// Assert
+	require.Equal(t, domain.StatusDone, updated.Task.Status)
+}
+
+// identifierConflictRepo reports the repository-level identifier conflict on
+// every CreateTask, standing in for a concurrent writer.
+type identifierConflictRepo struct {
+	*fakeRepo
+}
+
+func (r *identifierConflictRepo) CreateTask(context.Context, *domain.Task) error {
+	return domain.ErrTaskIdentifierTaken.New("duplicate identifier")
+}
+
+func TestCreateTaskSurfacesIdentifierConflict(t *testing.T) {
+	// Arrange
+	svc := newBoardServiceWithRepos(&identifierConflictRepo{fakeRepo: newFakeRepo()}, &identifierConflictRepo{fakeRepo: newFakeRepo()}, &identifierConflictRepo{fakeRepo: newFakeRepo()}, fixedClock{t: time.Now()})
+	ctx := context.Background()
+	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
+	require.NoError(t, err)
+
+	// Act
+	_, err = svc.CreateTask(ctx, humanMutation, service.CreateTaskInput{ProjectCode: "PLOT", Title: "First"})
+
+	// Assert
+	requireAppError(t, err, domain.ErrTaskIdentifierTaken.Code)
+}
+
+func TestCreateProjectRecordsProjectScopedAuditEvent(t *testing.T) {
+	// Arrange
+	f := newFakeRepo()
+	svc := newBoardServiceWithRepo(f, fixedClock{t: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)})
+	ctx := context.Background()
+
+	// Act
+	_, err := svc.CreateProject(ctx, service.CreateProjectInput{Code: "PLOT", Name: "Plot"})
+	require.NoError(t, err)
+
+	// Assert: project-scoped actions are audited without a task (task_id nil).
+	require.Len(t, f.audits, 1)
+	require.Equal(t, domain.AuditActionProjectCreated, f.audits[0].Action)
+	require.Equal(t, uuid.Nil, f.audits[0].TaskID)
+	require.Equal(t, domain.ActorHuman, f.audits[0].Actor)
+	require.Equal(t, domain.ViaWebUI, f.audits[0].Via)
 }

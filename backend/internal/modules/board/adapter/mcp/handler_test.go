@@ -33,7 +33,7 @@ func newBoardServiceWithPool(t *testing.T) (*boardsvc.Service, *pubsub.Bus[board
 	pool := testkit.NewDatabase(t)
 	repo := boardsqlite.NewRepository(pool)
 	bus := pubsub.NewBus[boarddomain.Event]()
-	return boardsvc.New(repo, repo, repo, bus), bus
+	return boardsvc.New(repo, repo, repo, pool, bus), bus
 }
 
 func newBoardMCPHandler(t *testing.T) (http.Handler, *boardsvc.Service, *pubsub.Bus[boarddomain.Event]) {

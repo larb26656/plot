@@ -11,13 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 
 	boardhttp "github.com/larb26656/plot/backend/internal/modules/board/adapter/http"
 	boardsqlite "github.com/larb26656/plot/backend/internal/modules/board/adapter/sqlite"
 	boarddomain "github.com/larb26656/plot/backend/internal/modules/board/domain"
 	boardsvc "github.com/larb26656/plot/backend/internal/modules/board/service"
+	"github.com/larb26656/plot/backend/internal/platform/database"
 	httpx "github.com/larb26656/plot/backend/internal/platform/http"
+	"github.com/larb26656/plot/backend/internal/platform/http/middleware"
 	"github.com/larb26656/plot/backend/internal/platform/pubsub"
 	"github.com/larb26656/plot/backend/internal/testkit"
 )
@@ -255,13 +258,29 @@ func newBoardRouterWithEvents(t *testing.T) (http.Handler, *pubsub.Bus[boarddoma
 	pool := testkit.NewDatabase(t)
 	repo := boardsqlite.NewRepository(pool)
 	bus := pubsub.NewBus[boarddomain.Event]()
-	svc := boardsvc.New(repo, repo, repo, bus)
+	svc := boardsvc.New(repo, repo, repo, pool, bus)
 	r := httpx.NewRouter()
 	handler := boardhttp.NewHandler(svc)
 	handler.RegisterProjects(r.Group("/api/v1/projects"))
 	handler.RegisterTasks(r.Group("/api/v1/tasks"))
 	boardhttp.NewEventsHandler(bus).RegisterEvents(r.Group("/api/v1/events"))
 	return r, bus
+}
+
+// newBoardRouterWithPool builds the default board router and returns its
+// database pool for direct assertions on persisted rows.
+func newBoardRouterWithPool(t *testing.T) (http.Handler, *database.Pool) {
+	t.Helper()
+	pool := testkit.NewDatabase(t)
+	repo := boardsqlite.NewRepository(pool)
+	bus := pubsub.NewBus[boarddomain.Event]()
+	svc := boardsvc.New(repo, repo, repo, pool, bus)
+	r := httpx.NewRouter()
+	handler := boardhttp.NewHandler(svc)
+	handler.RegisterProjects(r.Group("/api/v1/projects"))
+	handler.RegisterTasks(r.Group("/api/v1/tasks"))
+	boardhttp.NewEventsHandler(bus).RegisterEvents(r.Group("/api/v1/events"))
+	return r, pool
 }
 
 type projectData struct {
@@ -526,4 +545,91 @@ func TestEventsStreamCarriesTaskMutationForFrontendInvalidation(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for the SSE event")
 	}
+}
+
+// newBoardRouterWithCredential mounts the board routes behind real
+// Authenticate middleware so tests exercise the credential → actor mapping.
+// It returns the router and the bearer token for the requested credential.
+func newBoardRouterWithCredential(t *testing.T, credential middleware.CredentialKind) (http.Handler, string) {
+	t.Helper()
+	pool := testkit.NewDatabase(t)
+	repo := boardsqlite.NewRepository(pool)
+	bus := pubsub.NewBus[boarddomain.Event]()
+	svc := boardsvc.New(repo, repo, repo, pool, bus)
+	r := httpx.NewRouter()
+	handler := boardhttp.NewHandler(svc)
+	protected := r.Group("/api/v1")
+	protected.Use(middleware.Authenticate("test-secret", "test-key"))
+	handler.RegisterProjects(protected.Group("/projects"))
+	handler.RegisterTasks(protected.Group("/tasks"))
+	if credential == middleware.CredentialAPIKey {
+		return r, "test-key"
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
+		Subject: "plot-user",
+	}).SignedString([]byte("test-secret"))
+	require.NoError(t, err)
+	return r, token
+}
+
+// requestWithCredential sends one JSON request with a Bearer credential.
+func requestWithCredential(t *testing.T, handler http.Handler, token, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	require.NoError(t, err)
+	request := httptest.NewRequest(method, path, bytes.NewReader(raw))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer "+token)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response
+}
+
+func TestPatchViaAPIKeyRejectsHumanOnlyGates(t *testing.T) {
+	// Arrange: an API key caller is an AGENT, even over REST.
+	router, token := newBoardRouterWithCredential(t, middleware.CredentialAPIKey)
+	requestWithCredential(t, router, token, http.MethodPost, "/api/v1/projects", map[string]string{"code": "PLOT", "name": "Plot"})
+	require.Equal(t, http.StatusCreated, requestWithCredential(t, router, token, http.MethodPost, "/api/v1/projects/PLOT/tasks", map[string]any{"title": "Agent work", "target": "AGENT"}).Code)
+
+	// Act: the agent tries to close the task and to approve readiness.
+	response := requestWithCredential(t, router, token, http.MethodPatch, "/api/v1/tasks/PLOT-1", map[string]any{"status": "DONE"})
+
+	// Assert
+	require.Equal(t, http.StatusForbidden, response.Code)
+	failure := testkit.DecodeFailure(t, response)
+	require.Equal(t, "HUMAN_ONLY_CHANGE", failure.Code)
+
+	response = requestWithCredential(t, router, token, http.MethodPatch, "/api/v1/tasks/PLOT-1", map[string]any{"ready_for_agent": true})
+	require.Equal(t, http.StatusForbidden, response.Code)
+	require.Equal(t, "HUMAN_ONLY_CHANGE", testkit.DecodeFailure(t, response).Code)
+}
+
+func TestPatchViaJWTAllowsHumanOnlyGates(t *testing.T) {
+	// Arrange: a JWT caller is a HUMAN over REST.
+	router, token := newBoardRouterWithCredential(t, middleware.CredentialJWT)
+	requestWithCredential(t, router, token, http.MethodPost, "/api/v1/projects", map[string]string{"code": "PLOT", "name": "Plot"})
+	require.Equal(t, http.StatusCreated, requestWithCredential(t, router, token, http.MethodPost, "/api/v1/projects/PLOT/tasks", map[string]any{"title": "Agent work", "target": "AGENT"}).Code)
+
+	// Act
+	response := requestWithCredential(t, router, token, http.MethodPatch, "/api/v1/tasks/PLOT-1", map[string]any{"ready_for_agent": true})
+	require.Equal(t, http.StatusOK, response.Code)
+	response = requestWithCredential(t, router, token, http.MethodPatch, "/api/v1/tasks/PLOT-1", map[string]any{"status": "DONE"})
+
+	// Assert
+	require.Equal(t, http.StatusOK, response.Code)
+	updated := testkit.DecodeSuccess[taskData](t, response)
+	require.Equal(t, "DONE", updated.Status)
+	require.True(t, updated.ReadyForAgent)
+}
+
+func TestCreateProjectWritesProjectScopedAuditEvent(t *testing.T) {
+	// Arrange
+	router, pool := newBoardRouterWithPool(t)
+	testkit.Request(t, router, http.MethodPost, "/api/v1/projects", map[string]string{"code": "PLOT", "name": "Plot"}, http.StatusCreated)
+
+	// Act / Assert: the audit trail holds the project creation without a task.
+	var count int
+	require.NoError(t, pool.QueryRowContext(context.Background(),
+		"SELECT COUNT(*) FROM audit_events WHERE action = 'project_created' AND task_id IS NULL").Scan(&count))
+	require.Equal(t, 1, count)
 }
