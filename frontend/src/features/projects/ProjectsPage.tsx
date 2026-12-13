@@ -42,6 +42,12 @@ export function ProjectsPage() {
 			/>
 			<section className="mx-auto max-w-3xl space-y-3 p-4 sm:px-6 md:py-7">
 				<h1 className="sr-only">Projects</h1>
+				<div className="flex justify-end">
+					<Button onClick={() => setDialogOpen(true)}>
+						<Plus data-icon="inline-start" />
+						New project
+					</Button>
+				</div>
 				{query.isError ? (
 					<ErrorState
 						error={query.error}

@@ -73,9 +73,10 @@ test("creates a project through the dialog and locks the code on submit", async 
 	);
 	renderPage();
 
-	await userEvent.click(
-		await screen.findByRole("button", { name: "New project" }),
-	);
+	const newProjectButtons = await screen.findAllByRole("button", {
+		name: "New project",
+	});
+	await userEvent.click(newProjectButtons[newProjectButtons.length - 1]);
 	await userEvent.type(screen.getByLabelText("Code"), "PLOT");
 	await userEvent.type(screen.getByLabelText("Name"), "Plot");
 	await userEvent.click(screen.getByRole("button", { name: "Create project" }));
