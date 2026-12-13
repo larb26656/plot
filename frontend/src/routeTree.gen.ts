@@ -15,6 +15,9 @@ import { Route as AppShellRouteImport } from './routes/_app/_shell'
 import { Route as AppShellMainRouteImport } from './routes/_app/_shell/_main'
 import { Route as AppShellSettingsRouteImport } from './routes/_app/_shell/settings'
 import { Route as AppShellMainIndexRouteImport } from './routes/_app/_shell/_main/index'
+import { Route as AppShellMainProjectsIndexRouteImport } from './routes/_app/_shell/_main/projects/index'
+import { Route as AppShellMainProjectsCodeRouteImport } from './routes/_app/_shell/_main/projects/$code'
+import { Route as AppShellMainTasksRefRouteImport } from './routes/_app/_shell/_main/tasks/$ref'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -43,16 +46,39 @@ const AppShellMainIndexRoute = AppShellMainIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppShellMainRoute,
 } as any)
+const AppShellMainProjectsIndexRoute =
+  AppShellMainProjectsIndexRouteImport.update({
+    id: '/projects/',
+    path: '/projects/',
+    getParentRoute: () => AppShellMainRoute,
+  } as any)
+const AppShellMainProjectsCodeRoute =
+  AppShellMainProjectsCodeRouteImport.update({
+    id: '/projects/$code',
+    path: '/projects/$code',
+    getParentRoute: () => AppShellMainRoute,
+  } as any)
+const AppShellMainTasksRefRoute = AppShellMainTasksRefRouteImport.update({
+  id: '/tasks/$ref',
+  path: '/tasks/$ref',
+  getParentRoute: () => AppShellMainRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppShellMainIndexRoute
   '/login': typeof LoginRoute
   '/settings': typeof AppShellSettingsRoute
+  '/projects/$code': typeof AppShellMainProjectsCodeRoute
+  '/tasks/$ref': typeof AppShellMainTasksRefRoute
+  '/projects/': typeof AppShellMainProjectsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof AppShellMainIndexRoute
   '/login': typeof LoginRoute
   '/settings': typeof AppShellSettingsRoute
+  '/projects/$code': typeof AppShellMainProjectsCodeRoute
+  '/tasks/$ref': typeof AppShellMainTasksRefRoute
+  '/projects': typeof AppShellMainProjectsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -62,12 +88,27 @@ export interface FileRoutesById {
   '/_app/_shell/_main': typeof AppShellMainRouteWithChildren
   '/_app/_shell/settings': typeof AppShellSettingsRoute
   '/_app/_shell/_main/': typeof AppShellMainIndexRoute
+  '/_app/_shell/_main/projects/$code': typeof AppShellMainProjectsCodeRoute
+  '/_app/_shell/_main/tasks/$ref': typeof AppShellMainTasksRefRoute
+  '/_app/_shell/_main/projects/': typeof AppShellMainProjectsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/login' | '/settings'
+  fullPaths:
+    | '/'
+    | '/login'
+    | '/settings'
+    | '/projects/$code'
+    | '/tasks/$ref'
+    | '/projects/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/login' | '/settings'
+  to:
+    | '/'
+    | '/login'
+    | '/settings'
+    | '/projects/$code'
+    | '/tasks/$ref'
+    | '/projects'
   id:
     | '__root__'
     | '/_app'
@@ -76,6 +117,9 @@ export interface FileRouteTypes {
     | '/_app/_shell/_main'
     | '/_app/_shell/settings'
     | '/_app/_shell/_main/'
+    | '/_app/_shell/_main/projects/$code'
+    | '/_app/_shell/_main/tasks/$ref'
+    | '/_app/_shell/_main/projects/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -127,15 +171,42 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppShellMainIndexRouteImport
       parentRoute: typeof AppShellMainRoute
     }
+    '/_app/_shell/_main/projects/': {
+      id: '/_app/_shell/_main/projects/'
+      path: '/projects'
+      fullPath: '/projects/'
+      preLoaderRoute: typeof AppShellMainProjectsIndexRouteImport
+      parentRoute: typeof AppShellMainRoute
+    }
+    '/_app/_shell/_main/projects/$code': {
+      id: '/_app/_shell/_main/projects/$code'
+      path: '/projects/$code'
+      fullPath: '/projects/$code'
+      preLoaderRoute: typeof AppShellMainProjectsCodeRouteImport
+      parentRoute: typeof AppShellMainRoute
+    }
+    '/_app/_shell/_main/tasks/$ref': {
+      id: '/_app/_shell/_main/tasks/$ref'
+      path: '/tasks/$ref'
+      fullPath: '/tasks/$ref'
+      preLoaderRoute: typeof AppShellMainTasksRefRouteImport
+      parentRoute: typeof AppShellMainRoute
+    }
   }
 }
 
 interface AppShellMainRouteChildren {
   AppShellMainIndexRoute: typeof AppShellMainIndexRoute
+  AppShellMainProjectsCodeRoute: typeof AppShellMainProjectsCodeRoute
+  AppShellMainTasksRefRoute: typeof AppShellMainTasksRefRoute
+  AppShellMainProjectsIndexRoute: typeof AppShellMainProjectsIndexRoute
 }
 
 const AppShellMainRouteChildren: AppShellMainRouteChildren = {
   AppShellMainIndexRoute: AppShellMainIndexRoute,
+  AppShellMainProjectsCodeRoute: AppShellMainProjectsCodeRoute,
+  AppShellMainTasksRefRoute: AppShellMainTasksRefRoute,
+  AppShellMainProjectsIndexRoute: AppShellMainProjectsIndexRoute,
 }
 
 const AppShellMainRouteWithChildren = AppShellMainRoute._addFileChildren(

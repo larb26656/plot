@@ -17,6 +17,11 @@ import (
 	authhttp "github.com/larb26656/plot/backend/internal/modules/auth/adapter/http"
 	authsqlite "github.com/larb26656/plot/backend/internal/modules/auth/adapter/sqlite"
 	authsvc "github.com/larb26656/plot/backend/internal/modules/auth/service"
+	boardhttp "github.com/larb26656/plot/backend/internal/modules/board/adapter/http"
+	boardmcp "github.com/larb26656/plot/backend/internal/modules/board/adapter/mcp"
+	boardsqlite "github.com/larb26656/plot/backend/internal/modules/board/adapter/sqlite"
+	boarddomain "github.com/larb26656/plot/backend/internal/modules/board/domain"
+	boardsvc "github.com/larb26656/plot/backend/internal/modules/board/service"
 	noteshttp "github.com/larb26656/plot/backend/internal/modules/notes/adapter/http"
 	notessqlite "github.com/larb26656/plot/backend/internal/modules/notes/adapter/sqlite"
 	notessvc "github.com/larb26656/plot/backend/internal/modules/notes/service"
@@ -24,6 +29,7 @@ import (
 	"github.com/larb26656/plot/backend/internal/platform/database"
 	httpx "github.com/larb26656/plot/backend/internal/platform/http"
 	"github.com/larb26656/plot/backend/internal/platform/http/middleware"
+	"github.com/larb26656/plot/backend/internal/platform/pubsub"
 )
 
 // App owns the process-wide dependencies of the running API.
@@ -68,6 +74,9 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 		RefreshTTL: cfg.Auth.RefreshTTL,
 	})
 
+	boardRepository := boardsqlite.NewRepository(pool)
+	boardEvents := pubsub.NewBus[boarddomain.Event]()
+	boardService := boardsvc.New(boardRepository, boardRepository, boardRepository, pool, boardEvents)
 	notesService := notessvc.New(notessqlite.NewRepository(pool))
 
 	r := httpx.NewRouter()
@@ -82,7 +91,22 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 	protected := api.Group("")
 	protected.Use(middleware.Authenticate(cfg.Auth.JWTSecret, cfg.APIKey))
 
+	boardhttp.NewHandler(boardService).RegisterProjects(protected.Group("/projects"))
+	boardhttp.NewHandler(boardService).RegisterTasks(protected.Group("/tasks"))
+	boardhttp.NewEventsHandler(boardEvents).RegisterEvents(protected.Group("/events"))
 	noteshttp.NewHandler(notesService).RegisterRoutes(protected.Group("/notes"))
+
+	// The MCP endpoint is closed completely unless an API key is configured:
+	// without one there is no way to authenticate an agent, so /mcp is never
+	// mounted.
+	if cfg.APIKey != "" {
+		mcpServer := boardmcp.NewServer()
+		boardmcp.RegisterTools(mcpServer, boardService)
+		r.Any("/mcp", middleware.Authenticate(cfg.Auth.JWTSecret, cfg.APIKey),
+			gin.WrapH(boardmcp.NewStreamableHandler(mcpServer)))
+	} else {
+		slog.Info("PLOT_API_KEY is not set; /mcp is not mounted")
+	}
 
 	return &App{Pool: pool, Router: r}, nil
 }

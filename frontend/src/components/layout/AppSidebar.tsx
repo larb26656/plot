@@ -1,5 +1,6 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
+	FolderKanban,
 	NotebookPen,
 	PanelLeftClose,
 	PanelLeftOpen,
@@ -94,6 +95,14 @@ export function AppSidebar({
 				className={`mt-3 flex flex-col gap-1 ${collapsed ? "[&_a]:justify-center [&_a]:gap-0 [&_a]:!px-0" : ""}`}
 				aria-label="Main navigation"
 			>
+				<NavItem
+					onClick={onClose}
+					to="/projects"
+					active={path.startsWith("/projects")}
+				>
+					<FolderKanban data-icon="inline-start" />
+					<span className={collapsed ? "sr-only" : ""}>Projects</span>
+				</NavItem>
 				<NavItem
 					onClick={(event) => {
 						if (

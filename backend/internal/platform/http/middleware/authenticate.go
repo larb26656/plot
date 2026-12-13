@@ -10,6 +10,28 @@ import (
 	"github.com/larb26656/plot/backend/internal/platform/apperr"
 )
 
+// CredentialKind distinguishes how a request authenticated: JWT (a human
+// session) or API key (an agent).
+type CredentialKind string
+
+const (
+	CredentialJWT    CredentialKind = "jwt"
+	CredentialAPIKey CredentialKind = "api_key"
+)
+
+const credentialKindKey = "auth.credential_kind"
+
+// Credential returns how the authenticated request was accepted.
+// The value is empty before Authenticate ran.
+func Credential(c *gin.Context) CredentialKind {
+	kind, ok := c.Get(credentialKindKey)
+	if !ok {
+		return ""
+	}
+	credential, _ := kind.(CredentialKind)
+	return credential
+}
+
 // Authenticate accepts Authorization: Bearer <access JWT> or, when apiKey is
 // non-empty, Authorization: Bearer <apiKey>. JWT is tried first.
 func Authenticate(jwtSecret, apiKey string) gin.HandlerFunc {
@@ -21,10 +43,12 @@ func Authenticate(jwtSecret, apiKey string) gin.HandlerFunc {
 			return
 		}
 		if err := validateAccessJWT(token, jwtSecret); err == nil {
+			c.Set(credentialKindKey, CredentialJWT)
 			c.Next()
 			return
 		}
 		if apiKey != "" && subtle.ConstantTimeCompare([]byte(token), []byte(apiKey)) == 1 {
+			c.Set(credentialKindKey, CredentialAPIKey)
 			c.Next()
 			return
 		}

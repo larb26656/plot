@@ -18,7 +18,10 @@ func TestAuthenticateAcceptsValidJWT(t *testing.T) {
 	secret := "jwt-secret"
 	router := gin.New()
 	router.Use(middleware.ErrorMiddleware(), middleware.Authenticate(secret, ""))
-	router.GET("/x", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/x", func(c *gin.Context) {
+		require.Equal(t, middleware.CredentialJWT, middleware.Credential(c))
+		c.Status(http.StatusNoContent)
+	})
 	token := signAccess(t, secret, "admin", time.Hour)
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -36,13 +39,33 @@ func TestAuthenticateFallsBackToAPIKey(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(middleware.ErrorMiddleware(), middleware.Authenticate("jwt-secret", "api-key"))
-	router.GET("/x", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	router.GET("/x", func(c *gin.Context) {
+		require.Equal(t, middleware.CredentialAPIKey, middleware.Credential(c))
+		c.Status(http.StatusNoContent)
+	})
 	req := httptest.NewRequest(http.MethodGet, "/x", nil)
 	req.Header.Set("Authorization", "Bearer api-key")
 
 	// Act
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, req)
+
+	// Assert
+	require.Equal(t, http.StatusNoContent, recorder.Code)
+}
+
+func TestCredentialIsEmptyBeforeAuthenticate(t *testing.T) {
+	// Arrange
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/x", func(c *gin.Context) {
+		require.Empty(t, middleware.Credential(c))
+		c.Status(http.StatusNoContent)
+	})
+
+	// Act
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/x", nil))
 
 	// Assert
 	require.Equal(t, http.StatusNoContent, recorder.Code)

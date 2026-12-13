@@ -1,9 +1,12 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { NotebookPen } from "lucide-react";
+import { FolderKanban, NotebookPen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "#/lib/utils";
 
-const destinations = [{ to: "/", label: "Notes", Icon: NotebookPen }] as const;
+const destinations = [
+	{ to: "/", label: "Notes", Icon: NotebookPen },
+	{ to: "/projects", label: "Projects", Icon: FolderKanban },
+] as const;
 
 export function MobileNavigation() {
 	const pathname = useLocation({ select: (location) => location.pathname });
