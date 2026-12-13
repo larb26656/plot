@@ -8,6 +8,7 @@ import (
 	"github.com/larb26656/plot/backend/internal/modules/board/domain"
 	"github.com/larb26656/plot/backend/internal/modules/board/service"
 	httpx "github.com/larb26656/plot/backend/internal/platform/http"
+	"github.com/larb26656/plot/backend/internal/platform/http/middleware"
 )
 
 // Handler exposes board Project and Task routes.
@@ -31,6 +32,9 @@ func (h *Handler) RegisterTasks(r *gin.RouterGroup) {
 	r.GET("", h.listTasks)
 	r.GET("/:ref", h.getTask)
 	r.PATCH("/:ref", h.patchTask)
+	r.GET("/:ref/comments", h.listComments)
+	r.POST("/:ref/comments", h.addComment)
+	r.GET("/:ref/activity", h.listActivity)
 }
 
 // @Summary List Projects
@@ -91,7 +95,7 @@ func (h *Handler) createTask(c *gin.Context) {
 	if !httpx.BindJSON(c, &req) {
 		return
 	}
-	view, err := h.svc.CreateTask(c.Request.Context(), service.CreateTaskInput{
+	view, err := h.svc.CreateTask(c.Request.Context(), mutationFromRequest(c), service.CreateTaskInput{
 		ProjectCode:     c.Param("code"),
 		ParentRef:       req.ParentRef,
 		Title:           req.Title,
@@ -146,7 +150,7 @@ func (h *Handler) listTasks(c *gin.Context) {
 // @Tags Board
 // @Produce json
 // @Param ref path string true "Task identifier (PLOT-4) or UUID"
-// @Success 200 {object} httpx.SuccessResponse[taskResponse]
+// @Success 200 {object} httpx.SuccessResponse[taskDetailResponse]
 // @Failure 400 {object} httpx.ErrorResponse
 // @Failure 404 {object} httpx.ErrorResponse
 // @Router /api/v1/tasks/{ref} [get]
@@ -156,7 +160,7 @@ func (h *Handler) getTask(c *gin.Context) {
 		_ = c.Error(err)
 		return
 	}
-	c.JSON(http.StatusOK, httpx.Success(toTaskResponse(*view)))
+	c.JSON(http.StatusOK, httpx.Success(toTaskDetailResponse(view)))
 }
 
 // @Summary Update Task
@@ -196,10 +200,82 @@ func (h *Handler) patchTask(c *gin.Context) {
 	if req.BlockedBy != nil {
 		in.BlockedBy = *req.BlockedBy
 	}
-	view, err := h.svc.PatchTask(c.Request.Context(), c.Param("ref"), in)
+	view, err := h.svc.PatchTask(c.Request.Context(), mutationFromRequest(c), c.Param("ref"), in)
 	if err != nil {
 		_ = c.Error(err)
 		return
 	}
 	c.JSON(http.StatusOK, httpx.Success(toTaskResponse(*view)))
+}
+
+// mutationFromRequest maps the authenticated credential to the mutation
+// identity: API key = agent, JWT (or unknown credential) = human, and the
+// REST surface is always WEB_UI.
+func mutationFromRequest(c *gin.Context) service.Mutation {
+	actor := domain.ActorHuman
+	if middleware.Credential(c) == middleware.CredentialAPIKey {
+		actor = domain.ActorAgent
+	}
+	return service.Mutation{Actor: actor, Via: domain.ViaWebUI}
+}
+
+// @Summary List Task Comments
+// @Tags Board
+// @Produce json
+// @Param ref path string true "Task identifier (PLOT-4) or UUID"
+// @Success 200 {object} httpx.SuccessResponse[commentListResponse]
+// @Failure 400 {object} httpx.ErrorResponse
+// @Failure 404 {object} httpx.ErrorResponse
+// @Router /api/v1/tasks/{ref}/comments [get]
+func (h *Handler) listComments(c *gin.Context) {
+	comments, err := h.svc.ListComments(c.Request.Context(), c.Param("ref"))
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	out := make([]commentResponse, len(comments))
+	for i := range comments {
+		out[i] = toCommentResponse(&comments[i])
+	}
+	c.JSON(http.StatusOK, httpx.Success(commentListResponse{Comments: out}))
+}
+
+// @Summary Add Task Comment
+// @Tags Board
+// @Accept json
+// @Produce json
+// @Param ref path string true "Task identifier (PLOT-4) or UUID"
+// @Param request body createCommentRequest true "Comment body (Markdown)"
+// @Success 201 {object} httpx.SuccessResponse[commentResponse]
+// @Failure 400 {object} httpx.ErrorResponse
+// @Failure 404 {object} httpx.ErrorResponse
+// @Router /api/v1/tasks/{ref}/comments [post]
+func (h *Handler) addComment(c *gin.Context) {
+	var req createCommentRequest
+	if !httpx.BindJSON(c, &req) {
+		return
+	}
+	comment, err := h.svc.AddComment(c.Request.Context(), mutationFromRequest(c), c.Param("ref"), req.Body)
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusCreated, httpx.Success(toCommentResponse(comment)))
+}
+
+// @Summary List Task Activity
+// @Tags Board
+// @Produce json
+// @Param ref path string true "Task identifier (PLOT-4) or UUID"
+// @Success 200 {object} httpx.SuccessResponse[activityResponse]
+// @Failure 400 {object} httpx.ErrorResponse
+// @Failure 404 {object} httpx.ErrorResponse
+// @Router /api/v1/tasks/{ref}/activity [get]
+func (h *Handler) listActivity(c *gin.Context) {
+	items, err := h.svc.ListActivity(c.Request.Context(), c.Param("ref"))
+	if err != nil {
+		_ = c.Error(err)
+		return
+	}
+	c.JSON(http.StatusOK, httpx.Success(activityResponse{Events: toActivityResponse(items)}))
 }

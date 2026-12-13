@@ -222,3 +222,48 @@ func statusPtr(s domain.Status) *domain.Status { return &s }
 func targetPtr(x domain.ExecutionTarget) *domain.ExecutionTarget { return &x }
 
 func boolPtr2(v bool) *bool { return &v }
+
+func TestCommentRoundTripOrderedByCreated(t *testing.T) {
+	// Arrange
+	repo := NewRepository(testkit.NewDatabase(t))
+	_, tasks := seedTaskBoard(t, repo)
+	ctx := context.Background()
+	task := tasks[0]
+	early := domain.NewComment(task.ID, domain.ActorAgent, "first", time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC))
+	late := domain.NewComment(task.ID, domain.ActorHuman, "second", time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC))
+
+	// Act
+	require.NoError(t, repo.CreateComment(ctx, late))
+	require.NoError(t, repo.CreateComment(ctx, early))
+	comments, err := repo.ListComments(ctx, task.ID)
+
+	// Assert
+	require.NoError(t, err)
+	require.Len(t, comments, 2)
+	require.Equal(t, "first", comments[0].Body)
+	require.Equal(t, domain.ActorAgent, comments[0].Author)
+	require.Equal(t, domain.ActorHuman, comments[1].Author)
+}
+
+func TestAuditEventRoundTripOrderedByCreated(t *testing.T) {
+	// Arrange
+	repo := NewRepository(testkit.NewDatabase(t))
+	_, tasks := seedTaskBoard(t, repo)
+	ctx := context.Background()
+	task := tasks[0]
+	first := domain.NewAuditEvent(task.ID, domain.ActorHuman, domain.ViaWebUI, domain.AuditActionStatusChange, "BACKLOG → TODO", time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC))
+	second := domain.NewAuditEvent(task.ID, domain.ActorAgent, domain.ViaMCP, domain.AuditActionReadyApproved, "ready: false → true", time.Date(2026, 12, 10, 11, 0, 0, 0, time.UTC))
+
+	// Act
+	require.NoError(t, repo.CreateAuditEvent(ctx, second))
+	require.NoError(t, repo.CreateAuditEvent(ctx, first))
+	events, err := repo.ListAuditEvents(ctx, task.ID)
+
+	// Assert
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	require.Equal(t, domain.AuditActionStatusChange, events[0].Action)
+	require.Equal(t, domain.ViaWebUI, events[0].Via)
+	require.Equal(t, domain.AuditActionReadyApproved, events[1].Action)
+	require.Equal(t, domain.ViaMCP, events[1].Via)
+}

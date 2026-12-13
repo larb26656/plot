@@ -48,6 +48,42 @@
                 },
                 "type": "object"
             },
+            "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_activityResponse": {
+                "properties": {
+                    "data": {
+                        "$ref": "#/components/schemas/internal_modules_board_adapter_http.activityResponse"
+                    },
+                    "meta": {},
+                    "success": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_commentListResponse": {
+                "properties": {
+                    "data": {
+                        "$ref": "#/components/schemas/internal_modules_board_adapter_http.commentListResponse"
+                    },
+                    "meta": {},
+                    "success": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_commentResponse": {
+                "properties": {
+                    "data": {
+                        "$ref": "#/components/schemas/internal_modules_board_adapter_http.commentResponse"
+                    },
+                    "meta": {},
+                    "success": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
             "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_projectListResponse": {
                 "properties": {
                     "data": {
@@ -64,6 +100,18 @@
                 "properties": {
                     "data": {
                         "$ref": "#/components/schemas/internal_modules_board_adapter_http.projectResponse"
+                    },
+                    "meta": {},
+                    "success": {
+                        "type": "boolean"
+                    }
+                },
+                "type": "object"
+            },
+            "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_taskDetailResponse": {
+                "properties": {
+                    "data": {
+                        "$ref": "#/components/schemas/internal_modules_board_adapter_http.taskDetailResponse"
                     },
                     "meta": {},
                     "success": {
@@ -190,6 +238,93 @@
                 },
                 "type": "object"
             },
+            "internal_modules_board_adapter_http.activityEventResponse": {
+                "properties": {
+                    "action": {
+                        "type": "string"
+                    },
+                    "actor": {
+                        "type": "string"
+                    },
+                    "author": {
+                        "type": "string"
+                    },
+                    "body": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "detail": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "type": {
+                        "type": "string"
+                    },
+                    "via": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "internal_modules_board_adapter_http.activityResponse": {
+                "properties": {
+                    "events": {
+                        "items": {
+                            "$ref": "#/components/schemas/internal_modules_board_adapter_http.activityEventResponse"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "internal_modules_board_adapter_http.commentListResponse": {
+                "properties": {
+                    "comments": {
+                        "items": {
+                            "$ref": "#/components/schemas/internal_modules_board_adapter_http.commentResponse"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    }
+                },
+                "type": "object"
+            },
+            "internal_modules_board_adapter_http.commentResponse": {
+                "properties": {
+                    "author": {
+                        "type": "string"
+                    },
+                    "body": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "string"
+                    },
+                    "task_id": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "internal_modules_board_adapter_http.createCommentRequest": {
+                "properties": {
+                    "body": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "body"
+                ],
+                "type": "object"
+            },
             "internal_modules_board_adapter_http.createProjectRequest": {
                 "properties": {
                     "code": {
@@ -305,6 +440,28 @@
                 },
                 "type": "object"
             },
+            "internal_modules_board_adapter_http.taskDetailResponse": {
+                "properties": {
+                    "ancestors": {
+                        "items": {
+                            "$ref": "#/components/schemas/internal_modules_board_adapter_http.taskSummaryResponse"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "children": {
+                        "items": {
+                            "$ref": "#/components/schemas/internal_modules_board_adapter_http.taskSummaryResponse"
+                        },
+                        "type": "array",
+                        "uniqueItems": false
+                    },
+                    "task": {
+                        "$ref": "#/components/schemas/internal_modules_board_adapter_http.taskResponse"
+                    }
+                },
+                "type": "object"
+            },
             "internal_modules_board_adapter_http.taskListResponse": {
                 "properties": {
                     "tasks": {
@@ -363,6 +520,29 @@
                         "type": "string"
                     },
                     "updated_at": {
+                        "type": "string"
+                    }
+                },
+                "type": "object"
+            },
+            "internal_modules_board_adapter_http.taskSummaryResponse": {
+                "properties": {
+                    "description": {
+                        "type": "string"
+                    },
+                    "identifier": {
+                        "type": "string"
+                    },
+                    "ready_for_agent": {
+                        "type": "boolean"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "target": {
+                        "type": "string"
+                    },
+                    "title": {
                         "type": "string"
                     }
                 },
@@ -1082,7 +1262,7 @@
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_taskResponse"
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_taskDetailResponse"
                                 }
                             }
                         },
@@ -1172,6 +1352,170 @@
                     }
                 },
                 "summary": "Update Task",
+                "tags": [
+                    "Board"
+                ]
+            }
+        },
+        "/api/v1/tasks/{ref}/activity": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Task identifier (PLOT-4) or UUID",
+                        "in": "path",
+                        "name": "ref",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_activityResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    }
+                },
+                "summary": "List Task Activity",
+                "tags": [
+                    "Board"
+                ]
+            }
+        },
+        "/api/v1/tasks/{ref}/comments": {
+            "get": {
+                "parameters": [
+                    {
+                        "description": "Task identifier (PLOT-4) or UUID",
+                        "in": "path",
+                        "name": "ref",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_commentListResponse"
+                                }
+                            }
+                        },
+                        "description": "OK"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    }
+                },
+                "summary": "List Task Comments",
+                "tags": [
+                    "Board"
+                ]
+            },
+            "post": {
+                "parameters": [
+                    {
+                        "description": "Task identifier (PLOT-4) or UUID",
+                        "in": "path",
+                        "name": "ref",
+                        "required": true,
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/internal_modules_board_adapter_http.createCommentRequest",
+                                "summary": "request",
+                                "description": "Comment body (Markdown)"
+                            }
+                        }
+                    },
+                    "description": "Comment body (Markdown)",
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_commentResponse"
+                                }
+                            }
+                        },
+                        "description": "Created"
+                    },
+                    "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Bad Request"
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"
+                                }
+                            }
+                        },
+                        "description": "Not Found"
+                    }
+                },
+                "summary": "Add Task Comment",
                 "tags": [
                     "Board"
                 ]

@@ -35,6 +35,14 @@ type ProjectRepository interface {
 	ListProjects(ctx context.Context) ([]domain.Project, error)
 }
 
+// ActivityRepository persists Comments and AuditEvents.
+type ActivityRepository interface {
+	CreateComment(ctx context.Context, comment *domain.Comment) error
+	ListComments(ctx context.Context, taskID uuid.UUID) ([]domain.Comment, error)
+	CreateAuditEvent(ctx context.Context, event *domain.AuditEvent) error
+	ListAuditEvents(ctx context.Context, taskID uuid.UUID) ([]domain.AuditEvent, error)
+}
+
 // TaskRepository persists Tasks and their blocker relations.
 type TaskRepository interface {
 	// NextSeq returns the next per-project monotonic sequence number

@@ -30,6 +30,11 @@ type patchTaskRequest struct {
 	BlockedBy       *[]string `json:"blocked_by"`
 }
 
+// createCommentRequest is the payload for adding an immutable Markdown comment.
+type createCommentRequest struct {
+	Body string `json:"body" binding:"required"`
+}
+
 type taskListQuery struct {
 	Project string `form:"project"`
 	Parent  string `form:"parent"`

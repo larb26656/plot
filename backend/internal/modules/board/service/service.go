@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -26,17 +28,46 @@ func (realClock) Now() time.Time { return time.Now().UTC() }
 type Service struct {
 	projects repository.ProjectRepository
 	tasks    repository.TaskRepository
+	activity repository.ActivityRepository
 	clock    Clock
 }
 
-func New(projects repository.ProjectRepository, tasks repository.TaskRepository) *Service {
-	return &Service{projects: projects, tasks: tasks, clock: realClock{}}
+func New(projects repository.ProjectRepository, tasks repository.TaskRepository, activity repository.ActivityRepository) *Service {
+	return &Service{projects: projects, tasks: tasks, activity: activity, clock: realClock{}}
 }
 
 // WithClock overrides the clock (tests).
 func (s *Service) WithClock(clock Clock) *Service {
-	s.clock = clock
-	return &Service{projects: s.projects, tasks: s.tasks, clock: clock}
+	return &Service{projects: s.projects, tasks: s.tasks, activity: s.activity, clock: clock}
+}
+
+// Mutation identifies the caller of a board mutation: which kind of actor
+// (HUMAN from a JWT, AGENT from an API key) and through which surface.
+// REST handlers pass Via WEB_UI; the MCP adapter passes Via MCP.
+type Mutation struct {
+	Actor domain.ActorKind
+	Via   domain.Via
+}
+
+// resolve fills unset fields with the caller defaults: Via falls back to
+// WEB_UI (REST), and an unset Actor follows the surface (WEB_UI → HUMAN,
+// MCP → AGENT).
+func (m Mutation) resolve() Mutation {
+	if m.Via == "" {
+		m.Via = domain.ViaWebUI
+	}
+	if m.Actor == "" {
+		if m.Via == domain.ViaMCP {
+			m.Actor = domain.ActorAgent
+		} else {
+			m.Actor = domain.ActorHuman
+		}
+	}
+	return m
+}
+
+func (m Mutation) auditEvent(taskID uuid.UUID, action, detail string, now time.Time) *domain.AuditEvent {
+	return domain.NewAuditEvent(taskID, m.Actor, m.Via, action, detail, now)
 }
 
 var projectCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,15}$`)
@@ -73,8 +104,10 @@ func (s *Service) ListProjects(ctx context.Context) ([]domain.Project, error) {
 }
 
 // CreateTask validates and stores a new Task with the spec defaults
-// (BACKLOG / ready=false) and a fresh per-project identifier.
-func (s *Service) CreateTask(ctx context.Context, in CreateTaskInput) (*TaskView, error) {
+// (BACKLOG / ready=false) and a fresh per-project identifier, then records
+// a task_created audit event for the caller.
+func (s *Service) CreateTask(ctx context.Context, mutation Mutation, in CreateTaskInput) (*TaskView, error) {
+	caller := mutation.resolve()
 	project, err := s.resolveProject(ctx, in.ProjectCode)
 	if err != nil {
 		return nil, err
@@ -91,6 +124,9 @@ func (s *Service) CreateTask(ctx context.Context, in CreateTaskInput) (*TaskView
 		return nil, err
 	}
 	if err := s.applyBlockers(ctx, task, in.BlockedBy); err != nil {
+		return nil, err
+	}
+	if err := s.record(ctx, task.ID, caller, domain.AuditActionTaskCreated, ""); err != nil {
 		return nil, err
 	}
 	return singleTaskView(s, ctx, task)
@@ -135,27 +171,61 @@ func newTask(ctx context.Context, s *Service, project *domain.Project, in Create
 	return task, nil
 }
 
-// TaskView is a Task plus derived display data: the parent identifier and
-// the tasks blocking it.
+// TaskView is a Task plus derived display data: the parent identifier, the
+// tasks blocking it, and — on detail reads — the ancestor chain and children.
 type TaskView struct {
 	Task             domain.Task
 	ParentIdentifier string
 	Blockers         []domain.Task
+	Ancestors        []domain.Task
+	Children         []domain.Task
 }
 
-// GetTask returns one Task by UUID or identifier.
+// GetTask returns one Task by UUID or identifier, with the ancestor chain
+// (root → parent) and its child tasks filled in for the detail view.
 func (s *Service) GetTask(ctx context.Context, ref string) (*TaskView, error) {
 	task, err := s.resolveTask(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
-	return singleTaskView(s, ctx, task)
+	view, err := singleTaskView(s, ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	view.Ancestors = s.ancestors(ctx, task)
+	children, err := s.tasks.ListTasks(ctx, repository.TaskFilter{ParentID: &task.ID})
+	if err != nil {
+		return nil, err
+	}
+	view.Children = children
+	return view, nil
+}
+
+// ancestors walks the parent chain from root to the task's direct parent.
+func (s *Service) ancestors(ctx context.Context, task *domain.Task) []domain.Task {
+	var reversed []domain.Task
+	current := task
+	for current.ParentID != nil {
+		parent, err := s.tasks.GetTask(ctx, *current.ParentID)
+		if err != nil {
+			break
+		}
+		reversed = append(reversed, *parent)
+		current = parent
+	}
+	chain := make([]domain.Task, 0, len(reversed))
+	for i := len(reversed) - 1; i >= 0; i-- {
+		chain = append(chain, reversed[i])
+	}
+	return chain
 }
 
 // PatchTask applies the supplied changes to one Task, enforcing every invariant:
 // identifier stays immutable, HUMAN tasks cannot be ready, re-parenting
-// prevents cycles and stays within three levels.
-func (s *Service) PatchTask(ctx context.Context, ref string, in PatchTaskInput) (*TaskView, error) {
+// prevents cycles and stays within three levels. Every field that actually
+// changes emits an audit event with the old→new detail.
+func (s *Service) PatchTask(ctx context.Context, mutation Mutation, ref string, in PatchTaskInput) (*TaskView, error) {
+	caller := mutation.resolve()
 	task, err := s.resolveTask(ctx, ref)
 	if err != nil {
 		return nil, err
@@ -163,6 +233,7 @@ func (s *Service) PatchTask(ctx context.Context, ref string, in PatchTaskInput) 
 	now := s.clock.Now()
 
 	if in.Title != nil || in.Description != nil {
+		oldTitle, oldDescription := task.Title, task.Description
 		title := task.Title
 		if in.Title != nil {
 			title = strings.TrimSpace(*in.Title)
@@ -178,6 +249,16 @@ func (s *Service) PatchTask(ctx context.Context, ref string, in PatchTaskInput) 
 			description = strings.TrimSpace(*in.Description)
 		}
 		task.Rename(title, description, now)
+		if title != oldTitle {
+			if err := s.record(ctx, task.ID, caller, domain.AuditActionTaskUpdated, "title: "+oldTitle+" → "+title); err != nil {
+				return nil, err
+			}
+		}
+		if description != oldDescription {
+			if err := s.record(ctx, task.ID, caller, domain.AuditActionTaskUpdated, "description updated"); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if in.Status != nil {
@@ -185,7 +266,13 @@ func (s *Service) PatchTask(ctx context.Context, ref string, in PatchTaskInput) 
 		if err != nil {
 			return nil, domain.ErrInvalidTask.New("unknown status " + *in.Status)
 		}
+		old := task.Status
 		task.SetStatus(status, now)
+		if status != old {
+			if err := s.record(ctx, task.ID, caller, domain.AuditActionStatusChange, string(old)+" → "+string(status)); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if in.ExecutionTarget != nil {
@@ -193,17 +280,30 @@ func (s *Service) PatchTask(ctx context.Context, ref string, in PatchTaskInput) 
 		if err != nil {
 			return nil, domain.ErrInvalidTask.New("unknown execution target " + *in.ExecutionTarget)
 		}
+		old := task.ExecutionTarget
 		task.SetExecutionTarget(target, now)
+		if target != old {
+			if err := s.record(ctx, task.ID, caller, domain.AuditActionTargetChange, string(old)+" → "+string(target)); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if in.ParentRef != nil {
-		if err := s.reparent(ctx, task, *in.ParentRef); err != nil {
+		if err := s.reparent(ctx, task, caller, *in.ParentRef); err != nil {
 			return nil, err
 		}
 	}
 
-	if in.ReadyForAgent != nil {
+	if in.ReadyForAgent != nil && *in.ReadyForAgent != task.ReadyForAgent {
 		if err := task.SetReadyForAgent(*in.ReadyForAgent, now); err != nil {
+			return nil, err
+		}
+		action, detail := domain.AuditActionReadyApproved, "ready: false → true"
+		if !*in.ReadyForAgent {
+			action, detail = domain.AuditActionReadyRevoked, "ready: true → false"
+		}
+		if err := s.record(ctx, task.ID, caller, action, detail); err != nil {
 			return nil, err
 		}
 	}
@@ -212,36 +312,109 @@ func (s *Service) PatchTask(ctx context.Context, ref string, in PatchTaskInput) 
 		return nil, err
 	}
 	if in.BlockedBy != nil {
+		oldBlockers, err := s.tasks.ListBlockers(ctx, task.ID)
+		if err != nil {
+			return nil, err
+		}
 		if err := s.applyBlockers(ctx, task, in.BlockedBy); err != nil {
 			return nil, err
+		}
+		newBlockers, err := s.tasks.ListBlockers(ctx, task.ID)
+		if err != nil {
+			return nil, err
+		}
+		if blockerSetsDiffer(oldBlockers, newBlockers) {
+			detail := "blockers: " + joinIdentifiers(oldBlockers) + " → " + joinIdentifiers(newBlockers)
+			if err := s.record(ctx, task.ID, caller, domain.AuditActionBlockedChange, detail); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return singleTaskView(s, ctx, task)
 }
 
-func (s *Service) reparent(ctx context.Context, task *domain.Task, parentRef string) error {
-	if parentRef == "" {
-		task.SetParent(nil, s.clock.Now())
+// blockerSetsDiffer reports whether the two blocker lists hold different
+// task sets, ignoring order.
+func blockerSetsDiffer(oldBlockers, newBlockers []domain.Task) bool {
+	if len(oldBlockers) != len(newBlockers) {
+		return true
+	}
+	newIDs := make(map[uuid.UUID]struct{}, len(newBlockers))
+	for _, blocker := range newBlockers {
+		newIDs[blocker.ID] = struct{}{}
+	}
+	for _, blocker := range oldBlockers {
+		if _, ok := newIDs[blocker.ID]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
+func joinIdentifiers(tasks []domain.Task) string {
+	if len(tasks) == 0 {
+		return "—"
+	}
+	names := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		names = append(names, task.Identifier)
+	}
+	return strings.Join(names, ", ")
+}
+
+func (s *Service) reparent(ctx context.Context, task *domain.Task, caller Mutation, parentRef string) error {
+	oldParentID := task.ParentID
+	var newParentID *uuid.UUID
+	if parentRef != "" {
+		parent, err := s.resolveTask(ctx, parentRef)
+		if err != nil {
+			return err
+		}
+		if s.wouldCycle(ctx, task.ID, parent) {
+			return domain.ErrTaskCycle.New("parent must not be a descendant of the task")
+		}
+		chainDepth := s.depthOf(ctx, parent)
+		subtree, err := s.tasks.SubtreeDepth(ctx, task.ID)
+		if err != nil {
+			return err
+		}
+		if err := domain.ValidateParentChain(task.ProjectID, &task.ID, parent, chainDepth, subtree); err != nil {
+			return err
+		}
+		newParentID = &parent.ID
+	}
+	if sameParent(oldParentID, newParentID) {
 		return nil
 	}
-	parent, err := s.resolveTask(ctx, parentRef)
+	oldIdentifier, err := s.taskIdentifier(ctx, oldParentID)
 	if err != nil {
 		return err
 	}
-	if s.wouldCycle(ctx, task.ID, parent) {
-		return domain.ErrTaskCycle.New("parent must not be a descendant of the task")
-	}
-	chainDepth := s.depthOf(ctx, parent)
-	subtree, err := s.tasks.SubtreeDepth(ctx, task.ID)
+	task.SetParent(newParentID, s.clock.Now())
+	newIdentifier, err := s.taskIdentifier(ctx, newParentID)
 	if err != nil {
 		return err
 	}
-	if err := domain.ValidateParentChain(task.ProjectID, &task.ID, parent, chainDepth, subtree); err != nil {
-		return err
+	return s.record(ctx, task.ID, caller, domain.AuditActionParentChange, oldIdentifier+" → "+newIdentifier)
+}
+
+func sameParent(old, new *uuid.UUID) bool {
+	if old == nil || new == nil {
+		return old == nil && new == nil
 	}
-	parentID := parent.ID
-	task.SetParent(&parentID, s.clock.Now())
-	return nil
+	return *old == *new
+}
+
+// taskIdentifier renders a parent pointer as its identifier, or "—" when nil.
+func (s *Service) taskIdentifier(ctx context.Context, id *uuid.UUID) (string, error) {
+	if id == nil {
+		return "—", nil
+	}
+	task, err := s.tasks.GetTask(ctx, *id)
+	if err != nil {
+		return "", err
+	}
+	return task.Identifier, nil
 }
 
 // depthOf returns the nesting level of a task (1 for top-level), walking
@@ -367,6 +540,97 @@ func (s *Service) ListBlockers(ctx context.Context, ref string) ([]domain.Task, 
 		return nil, err
 	}
 	return s.tasks.ListBlockers(ctx, task.ID)
+}
+
+// AddComment appends an immutable Markdown comment to a Task and records a
+// comment audit event for the same caller.
+func (s *Service) AddComment(ctx context.Context, mutation Mutation, taskRef, body string) (*domain.Comment, error) {
+	caller := mutation.resolve()
+	task, err := s.resolveTask(ctx, taskRef)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return nil, domain.ErrInvalidComment.New("comment body is required")
+	}
+	if len(trimmed) > 10000 {
+		return nil, domain.ErrInvalidComment.New("comment must be at most 10000 characters")
+	}
+	comment := domain.NewComment(task.ID, caller.Actor, trimmed, s.clock.Now())
+	if err := s.activity.CreateComment(ctx, comment); err != nil {
+		return nil, err
+	}
+	if err := s.record(ctx, task.ID, caller, domain.AuditActionComment, ""); err != nil {
+		return nil, err
+	}
+	return comment, nil
+}
+
+// ListComments returns a Task's comments, oldest first.
+func (s *Service) ListComments(ctx context.Context, taskRef string) ([]domain.Comment, error) {
+	task, err := s.resolveTask(ctx, taskRef)
+	if err != nil {
+		return nil, err
+	}
+	return s.activity.ListComments(ctx, task.ID)
+}
+
+// ActivityItem is one entry of the merged per-task timeline: either a
+// Comment or an AuditEvent.
+type ActivityItem struct {
+	Type    string // "comment" or "audit"
+	Comment *domain.Comment
+	Audit   *domain.AuditEvent
+}
+
+// ListActivity returns a Task's comments and audit events merged into one
+// timeline, oldest first. Audit events with action "comment" are skipped so
+// the comment itself is the single feed entry for that action.
+func (s *Service) ListActivity(ctx context.Context, taskRef string) ([]ActivityItem, error) {
+	task, err := s.resolveTask(ctx, taskRef)
+	if err != nil {
+		return nil, err
+	}
+	comments, err := s.activity.ListComments(ctx, task.ID)
+	if err != nil {
+		return nil, err
+	}
+	audits, err := s.activity.ListAuditEvents(ctx, task.ID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]ActivityItem, 0, len(comments)+len(audits))
+	for i := range comments {
+		items = append(items, ActivityItem{Type: "comment", Comment: &comments[i]})
+	}
+	for i := range audits {
+		if audits[i].Action == domain.AuditActionComment {
+			continue
+		}
+		items = append(items, ActivityItem{Type: "audit", Audit: &audits[i]})
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return activityTime(items[i]).Before(activityTime(items[j]))
+	})
+	return items, nil
+}
+
+func activityTime(item ActivityItem) time.Time {
+	if item.Comment != nil {
+		return item.Comment.CreatedAt
+	}
+	return item.Audit.CreatedAt
+}
+
+// record stores one audit event for the caller; a failed audit write fails
+// the mutation.
+func (s *Service) record(ctx context.Context, taskID uuid.UUID, caller Mutation, action, detail string) error {
+	event := caller.auditEvent(taskID, action, detail, s.clock.Now())
+	if err := s.activity.CreateAuditEvent(ctx, event); err != nil {
+		return fmt.Errorf("record audit event: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) resolveProject(ctx context.Context, ref string) (*domain.Project, error) {

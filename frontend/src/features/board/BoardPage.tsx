@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { Plus, RotateCcw } from "lucide-react";
 import { useState } from "react";
 import { EmptyState } from "#/components/EmptyState";
@@ -255,10 +256,22 @@ function TaskTable({ tasks }: { tasks: Task[] }) {
 					{tasks.map((task) => (
 						<tr key={task.id} className="border-b last:border-b-0">
 							<td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
-								{task.identifier}
+								<Link
+									to="/tasks/$ref"
+									params={{ ref: task.identifier ?? "" }}
+									className="hover:underline"
+								>
+									{task.identifier}
+								</Link>
 							</td>
 							<td className="px-3 py-2">
-								<span className="font-medium">{task.title}</span>
+								<Link
+									to="/tasks/$ref"
+									params={{ ref: task.identifier ?? "" }}
+									className="font-medium hover:underline"
+								>
+									{task.title}
+								</Link>
 								{task.parent ? (
 									<span className="ml-2 text-xs text-muted-foreground">
 										child of {task.parent}

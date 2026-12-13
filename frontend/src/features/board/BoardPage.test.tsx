@@ -2,9 +2,26 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+// Board rows link to the task detail page; stub the router Link outside a
+// RouterProvider.
+import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { okJson } from "#/lib/api/test-helpers";
 import { BoardPage } from "./BoardPage";
+
+vi.mock("@tanstack/react-router", () => ({
+	Link: ({
+		children,
+		className,
+	}: {
+		children: ReactNode;
+		className?: string;
+	}) => (
+		<a href="/tasks/x" className={className}>
+			{children}
+		</a>
+	),
+}));
 
 function task(values: {
 	id: string;

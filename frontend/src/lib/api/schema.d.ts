@@ -656,7 +656,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_taskResponse"];
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_taskDetailResponse"];
                     };
                 };
                 /** @description Bad Request */
@@ -733,6 +733,166 @@ export interface paths {
         };
         trace?: never;
     };
+    "/api/v1/tasks/{ref}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Task Activity */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Task identifier (PLOT-4) or UUID */
+                    ref: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_activityResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{ref}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Task Comments */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Task identifier (PLOT-4) or UUID */
+                    ref: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_commentListResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Add Task Comment */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Task identifier (PLOT-4) or UUID */
+                    ref: string;
+                };
+                cookie?: never;
+            };
+            /** @description Comment body (Markdown) */
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["internal_modules_board_adapter_http.createCommentRequest"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_commentResponse"];
+                    };
+                };
+                /** @description Bad Request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"];
+                    };
+                };
+                /** @description Not Found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["github_com_larb26656_plot_backend_internal_platform_http.ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -792,6 +952,21 @@ export interface components {
             meta?: unknown;
             success?: boolean;
         };
+        "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_activityResponse": {
+            data?: components["schemas"]["internal_modules_board_adapter_http.activityResponse"];
+            meta?: unknown;
+            success?: boolean;
+        };
+        "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_commentListResponse": {
+            data?: components["schemas"]["internal_modules_board_adapter_http.commentListResponse"];
+            meta?: unknown;
+            success?: boolean;
+        };
+        "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_commentResponse": {
+            data?: components["schemas"]["internal_modules_board_adapter_http.commentResponse"];
+            meta?: unknown;
+            success?: boolean;
+        };
         "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_projectListResponse": {
             data?: components["schemas"]["internal_modules_board_adapter_http.projectListResponse"];
             meta?: unknown;
@@ -799,6 +974,11 @@ export interface components {
         };
         "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_projectResponse": {
             data?: components["schemas"]["internal_modules_board_adapter_http.projectResponse"];
+            meta?: unknown;
+            success?: boolean;
+        };
+        "github_com_larb26656_plot_backend_internal_platform_http.SuccessResponse-internal_modules_board_adapter_http_taskDetailResponse": {
+            data?: components["schemas"]["internal_modules_board_adapter_http.taskDetailResponse"];
             meta?: unknown;
             success?: boolean;
         };
@@ -844,6 +1024,33 @@ export interface components {
             refresh_token?: string;
             token_type?: string;
         };
+        "internal_modules_board_adapter_http.activityEventResponse": {
+            action?: string;
+            actor?: string;
+            author?: string;
+            body?: string;
+            created_at?: string;
+            detail?: string;
+            id?: string;
+            type?: string;
+            via?: string;
+        };
+        "internal_modules_board_adapter_http.activityResponse": {
+            events?: components["schemas"]["internal_modules_board_adapter_http.activityEventResponse"][];
+        };
+        "internal_modules_board_adapter_http.commentListResponse": {
+            comments?: components["schemas"]["internal_modules_board_adapter_http.commentResponse"][];
+        };
+        "internal_modules_board_adapter_http.commentResponse": {
+            author?: string;
+            body?: string;
+            created_at?: string;
+            id?: string;
+            task_id?: string;
+        };
+        "internal_modules_board_adapter_http.createCommentRequest": {
+            body: string;
+        };
         "internal_modules_board_adapter_http.createProjectRequest": {
             code: string;
             name: string;
@@ -878,6 +1085,11 @@ export interface components {
             identifier?: string;
             status?: string;
         };
+        "internal_modules_board_adapter_http.taskDetailResponse": {
+            ancestors?: components["schemas"]["internal_modules_board_adapter_http.taskSummaryResponse"][];
+            children?: components["schemas"]["internal_modules_board_adapter_http.taskSummaryResponse"][];
+            task?: components["schemas"]["internal_modules_board_adapter_http.taskResponse"];
+        };
         "internal_modules_board_adapter_http.taskListResponse": {
             tasks?: components["schemas"]["internal_modules_board_adapter_http.taskResponse"][];
         };
@@ -896,6 +1108,14 @@ export interface components {
             target?: string;
             title?: string;
             updated_at?: string;
+        };
+        "internal_modules_board_adapter_http.taskSummaryResponse": {
+            description?: string;
+            identifier?: string;
+            ready_for_agent?: boolean;
+            status?: string;
+            target?: string;
+            title?: string;
         };
         "internal_modules_notes_adapter_http.noteListResponse": {
             notes?: components["schemas"]["internal_modules_notes_adapter_http.noteResponse"][];

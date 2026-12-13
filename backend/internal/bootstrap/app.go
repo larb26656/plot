@@ -72,7 +72,7 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 	})
 
 	boardRepository := boardsqlite.NewRepository(pool)
-	boardService := boardsvc.New(boardRepository, boardRepository)
+	boardService := boardsvc.New(boardRepository, boardRepository, boardRepository)
 	notesService := notessvc.New(notessqlite.NewRepository(pool))
 
 	r := httpx.NewRouter()

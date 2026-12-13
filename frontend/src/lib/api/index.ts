@@ -1,6 +1,9 @@
 export type { ApiResult } from "./client";
 export { ApiError, api, isApiError } from "./client";
 export type {
+	ActivityEvent,
+	Comment,
+	CreateCommentInput,
 	CreateTaskInput,
 	Note,
 	NoteInput,
@@ -9,4 +12,6 @@ export type {
 	ProjectInput,
 	Task,
 	TaskBlocker,
+	TaskDetail,
+	TaskSummary,
 } from "./models";

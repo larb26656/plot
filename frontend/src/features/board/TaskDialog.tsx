@@ -55,12 +55,14 @@ export function TaskDialog({
 	onOpenChange,
 	projectCode,
 	parentOptions,
+	defaultParent = "",
 	onSubmit,
 }: {
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
 	projectCode: string;
 	parentOptions: Array<{ identifier: string; title: string }>;
+	defaultParent?: string;
 	onSubmit: (values: TaskFormValues) => void;
 }) {
 	const form = useForm<TaskFormValues>({
@@ -70,8 +72,13 @@ export function TaskDialog({
 
 	useEffect(() => {
 		if (!open) return;
-		form.reset({ title: "", description: "", target: "HUMAN", parent: "" });
-	}, [open, form.reset]);
+		form.reset({
+			title: "",
+			description: "",
+			target: "HUMAN",
+			parent: defaultParent,
+		});
+	}, [open, form.reset, defaultParent]);
 
 	return (
 		<Dialog open={open} onOpenChange={onOpenChange}>

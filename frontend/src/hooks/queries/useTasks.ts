@@ -39,7 +39,10 @@ export function useCreateProject() {
 	});
 }
 
-export function useTasks(filters: TaskFilters = {}) {
+export function useTasks(
+	filters: TaskFilters = {},
+	options: { enabled?: boolean } = {},
+) {
 	return useQuery({
 		queryKey: taskKeys.list(filters),
 		queryFn: async () => {
@@ -55,6 +58,7 @@ export function useTasks(filters: TaskFilters = {}) {
 			);
 			return data.tasks;
 		},
+		enabled: options.enabled,
 	});
 }
 

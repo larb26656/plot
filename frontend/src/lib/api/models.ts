@@ -23,3 +23,18 @@ export type CreateTaskInput =
 
 export type PatchTaskInput =
 	Schemas["internal_modules_board_adapter_http.patchTaskRequest"];
+
+export type TaskSummary =
+	Schemas["internal_modules_board_adapter_http.taskSummaryResponse"];
+
+export type TaskDetail =
+	Schemas["internal_modules_board_adapter_http.taskDetailResponse"];
+
+export type Comment =
+	Schemas["internal_modules_board_adapter_http.commentResponse"];
+
+export type CreateCommentInput =
+	Schemas["internal_modules_board_adapter_http.createCommentRequest"];
+
+export type ActivityEvent =
+	Schemas["internal_modules_board_adapter_http.activityEventResponse"];

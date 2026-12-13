@@ -27,3 +27,6 @@ var ErrTaskDepth = apperr.Definition{Kind: apperr.KindInvalid, Code: "TASK_DEPTH
 
 // ErrBlockerNotFound identifies a referenced blocker Task that is missing.
 var ErrBlockerNotFound = apperr.Definition{Kind: apperr.KindNotFound, Code: "BLOCKER_NOT_FOUND"}
+
+// ErrInvalidComment identifies a Comment payload that fails validation.
+var ErrInvalidComment = apperr.Definition{Kind: apperr.KindInvalid, Code: "INVALID_COMMENT"}

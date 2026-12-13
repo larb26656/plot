@@ -89,12 +89,14 @@ func TestGetTaskAcceptsIdentifierAndUUID(t *testing.T) {
 	created := testkit.DecodeSuccess[taskData](t, testkit.Request(t, router, http.MethodPost, "/api/v1/projects/PLOT/tasks", map[string]any{"title": "Kept"}, http.StatusCreated))
 
 	// Act
-	byIdentifier := testkit.DecodeSuccess[taskData](t, testkit.Request(t, router, http.MethodGet, "/api/v1/tasks/PLOT-1", nil, http.StatusOK))
-	byUUID := testkit.DecodeSuccess[taskData](t, testkit.Request(t, router, http.MethodGet, "/api/v1/tasks/"+created.ID, nil, http.StatusOK))
+	byIdentifier := testkit.DecodeSuccess[taskDetailData](t, testkit.Request(t, router, http.MethodGet, "/api/v1/tasks/PLOT-1", nil, http.StatusOK))
+	byUUID := testkit.DecodeSuccess[taskDetailData](t, testkit.Request(t, router, http.MethodGet, "/api/v1/tasks/"+created.ID, nil, http.StatusOK))
 
 	// Assert
-	require.Equal(t, created.Identifier, byIdentifier.Identifier)
-	require.Equal(t, created.ID, byUUID.ID)
+	require.Equal(t, created.Identifier, byIdentifier.Task.Identifier)
+	require.Equal(t, created.ID, byUUID.Task.ID)
+	require.Empty(t, byIdentifier.Ancestors)
+	require.Empty(t, byIdentifier.Children)
 }
 
 func TestGetMissingTaskReturnsNotFound(t *testing.T) {
@@ -238,7 +240,7 @@ func newBoardRouter(t *testing.T) http.Handler {
 	t.Helper()
 	pool := testkit.NewDatabase(t)
 	repo := boardsqlite.NewRepository(pool)
-	svc := boardsvc.New(repo, repo)
+	svc := boardsvc.New(repo, repo, repo)
 	r := httpx.NewRouter()
 	handler := boardhttp.NewHandler(svc)
 	handler.RegisterProjects(r.Group("/api/v1/projects"))
@@ -278,4 +280,131 @@ type taskData struct {
 
 type taskListData struct {
 	Tasks []taskData `json:"tasks"`
+}
+
+type taskSummaryData struct {
+	Identifier string `json:"identifier"`
+	Title      string `json:"title"`
+	Status     string `json:"status"`
+}
+
+type taskDetailData struct {
+	Task      taskData          `json:"task"`
+	Ancestors []taskSummaryData `json:"ancestors"`
+	Children  []taskSummaryData `json:"children"`
+}
+
+type commentData struct {
+	ID        string    `json:"id"`
+	TaskID    string    `json:"task_id"`
+	Author    string    `json:"author"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type commentListData struct {
+	Comments []commentData `json:"comments"`
+}
+
+type activityEventData struct {
+	Type      string    `json:"type"`
+	ID        string    `json:"id"`
+	Author    string    `json:"author"`
+	Body      string    `json:"body"`
+	Actor     string    `json:"actor"`
+	Via       string    `json:"via"`
+	Action    string    `json:"action"`
+	Detail    string    `json:"detail"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type activityListData struct {
+	Events []activityEventData `json:"events"`
+}
+
+func TestAddCommentStoresAuthorAndBody(t *testing.T) {
+	// Arrange: the router has no auth middleware, so the REST default maps an
+	// unknown credential to HUMAN.
+	router := newBoardRouter(t)
+	seedProjectAndTask(t, router)
+
+	// Act
+	comment := testkit.DecodeSuccess[commentData](t, testkit.Request(t, router, http.MethodPost, "/api/v1/tasks/PLOT-1/comments", map[string]string{
+		"body": "first note",
+	}, http.StatusCreated))
+
+	// Assert
+	require.NotEmpty(t, comment.ID)
+	require.Equal(t, "HUMAN", comment.Author)
+	require.Equal(t, "first note", comment.Body)
+	list := testkit.DecodeSuccess[commentListData](t, testkit.Request(t, router, http.MethodGet, "/api/v1/tasks/PLOT-1/comments", nil, http.StatusOK))
+	require.Len(t, list.Comments, 1)
+	require.Equal(t, "first note", list.Comments[0].Body)
+}
+
+func TestAddCommentRejectsBlankBody(t *testing.T) {
+	// Arrange
+	router := newBoardRouter(t)
+	seedProjectAndTask(t, router)
+
+	// Act
+	response := testkit.Request(t, router, http.MethodPost, "/api/v1/tasks/PLOT-1/comments", map[string]string{"body": "  "}, http.StatusBadRequest)
+
+	// Assert
+	failure := testkit.DecodeFailure(t, response)
+	require.Equal(t, "INVALID_COMMENT", failure.Code)
+}
+
+func TestTaskDetailReturnsAncestorsAndChildren(t *testing.T) {
+	// Arrange
+	router := newBoardRouter(t)
+	seedProjectAndTask(t, router)
+	testkit.Request(t, router, http.MethodPost, "/api/v1/projects/PLOT/tasks", map[string]any{
+		"title": "Child", "parent": "PLOT-1",
+	}, http.StatusCreated)
+
+	// Act
+	detail := testkit.DecodeSuccess[taskDetailData](t, testkit.Request(t, router, http.MethodGet, "/api/v1/tasks/PLOT-2", nil, http.StatusOK))
+
+	// Assert
+	require.Len(t, detail.Ancestors, 1)
+	require.Equal(t, "PLOT-1", detail.Ancestors[0].Identifier)
+	require.Empty(t, detail.Children)
+
+	root := testkit.DecodeSuccess[taskDetailData](t, testkit.Request(t, router, http.MethodGet, "/api/v1/tasks/PLOT-1", nil, http.StatusOK))
+	require.Empty(t, root.Ancestors)
+	require.Len(t, root.Children, 1)
+	require.Equal(t, "PLOT-2", root.Children[0].Identifier)
+	require.Equal(t, "Child", root.Children[0].Title)
+}
+
+func TestActivityFeedMergesCommentsAndAuditsChronologically(t *testing.T) {
+	// Arrange
+	router := newBoardRouter(t)
+	seedProjectAndTask(t, router)
+
+	// Act: comment, then a status change, then another comment.
+	testkit.Request(t, router, http.MethodPost, "/api/v1/tasks/PLOT-1/comments", map[string]string{"body": "first"}, http.StatusCreated)
+	testkit.Request(t, router, http.MethodPatch, "/api/v1/tasks/PLOT-1", map[string]any{"status": "IN_PROGRESS"}, http.StatusOK)
+	testkit.Request(t, router, http.MethodPost, "/api/v1/tasks/PLOT-1/comments", map[string]string{"body": "second"}, http.StatusCreated)
+
+	// Assert
+	feed := testkit.DecodeSuccess[activityListData](t, testkit.Request(t, router, http.MethodGet, "/api/v1/tasks/PLOT-1/activity", nil, http.StatusOK))
+	require.Len(t, feed.Events, 4) // task_created audit + comment + status_change audit + comment
+	require.Equal(t, "audit", feed.Events[0].Type)
+	require.Equal(t, "task_created", feed.Events[0].Action)
+	require.Equal(t, "comment", feed.Events[1].Type)
+	require.Equal(t, "first", feed.Events[1].Body)
+	require.Equal(t, "audit", feed.Events[2].Type)
+	require.Equal(t, "status_change", feed.Events[2].Action)
+	require.Equal(t, "BACKLOG → IN_PROGRESS", feed.Events[2].Detail)
+	require.Equal(t, "WEB_UI", feed.Events[2].Via)
+	require.Equal(t, "comment", feed.Events[3].Type)
+	require.Equal(t, "second", feed.Events[3].Body)
+}
+
+func seedProjectAndTask(t *testing.T, router http.Handler) {
+	t.Helper()
+	testkit.Request(t, router, http.MethodPost, "/api/v1/projects", map[string]string{"code": "PLOT", "name": "Plot"}, http.StatusCreated)
+	testkit.Request(t, router, http.MethodPost, "/api/v1/projects/PLOT/tasks", map[string]any{"title": "Work"}, http.StatusCreated)
 }

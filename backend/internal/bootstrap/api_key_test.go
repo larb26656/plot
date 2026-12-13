@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -157,4 +158,51 @@ func newTestApp(t *testing.T, apiKey string) *bootstrap.App {
 	})
 	require.NoError(t, err)
 	return app
+}
+
+func TestCommentAuthorFollowsCredential(t *testing.T) {
+	// Arrange
+	app := newTestApp(t, "test-secret")
+	defer app.Close()
+	authed := func(method, path string, body io.Reader, token string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, path, body)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		recorder := httptest.NewRecorder()
+		app.Router.ServeHTTP(recorder, req)
+		return recorder
+	}
+
+	// An agent (API key) creates a project and task, then comments.
+	require.Equal(t, http.StatusCreated, authed(http.MethodPost, "/api/v1/projects",
+		bytes.NewBufferString(`{"code":"PLOT","name":"Plot"}`), "test-secret").Code)
+	require.Equal(t, http.StatusCreated, authed(http.MethodPost, "/api/v1/projects/PLOT/tasks",
+		bytes.NewBufferString(`{"title":"Work"}`), "test-secret").Code)
+
+	// Act
+	agentComment := authed(http.MethodPost, "/api/v1/tasks/PLOT-1/comments",
+		bytes.NewBufferString(`{"body":"from agent"}`), "test-secret")
+	humanComment := authed(http.MethodPost, "/api/v1/tasks/PLOT-1/comments",
+		bytes.NewBufferString(`{"body":"from human"}`), loginAccessToken(t, app))
+
+	// Assert
+	var envelope struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Author string `json:"author"`
+			Body   string `json:"body"`
+		} `json:"data"`
+	}
+	require.Equal(t, http.StatusCreated, agentComment.Code)
+	require.NoError(t, json.Unmarshal(agentComment.Body.Bytes(), &envelope))
+	require.Equal(t, "AGENT", envelope.Data.Author)
+	require.Equal(t, "from agent", envelope.Data.Body)
+
+	require.Equal(t, http.StatusCreated, humanComment.Code)
+	require.NoError(t, json.Unmarshal(humanComment.Body.Bytes(), &envelope))
+	require.Equal(t, "HUMAN", envelope.Data.Author)
+	require.Equal(t, "from human", envelope.Data.Body)
 }

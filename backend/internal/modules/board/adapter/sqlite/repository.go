@@ -351,3 +351,123 @@ func boolInt(v bool) int {
 func unix(t time.Time) int64 { return t.UTC().UnixNano() }
 
 func fromUnix(ns int64) time.Time { return time.Unix(0, ns).UTC() }
+
+func (r *Repository) CreateComment(ctx context.Context, comment *domain.Comment) error {
+	_, err := r.q.ExecContext(ctx,
+		`INSERT INTO comments (id, task_id, author, body, created_at) VALUES (?, ?, ?, ?, ?)`,
+		comment.ID.String(), comment.TaskID.String(), string(comment.Author),
+		comment.Body, unix(comment.CreatedAt))
+	if err != nil {
+		return fmt.Errorf("create comment: %w", err)
+	}
+	return nil
+}
+
+func (r *Repository) ListComments(ctx context.Context, taskID uuid.UUID) ([]domain.Comment, error) {
+	rows, err := r.q.QueryContext(ctx,
+		`SELECT id, task_id, author, body, created_at FROM comments
+		 WHERE task_id = ? ORDER BY created_at ASC, rowid ASC`, taskID.String())
+	if err != nil {
+		return nil, fmt.Errorf("list comments: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var comments []domain.Comment
+	for rows.Next() {
+		comment, err := scanComment(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		comments = append(comments, *comment)
+	}
+	return comments, rows.Err()
+}
+
+func (r *Repository) CreateAuditEvent(ctx context.Context, event *domain.AuditEvent) error {
+	_, err := r.q.ExecContext(ctx,
+		`INSERT INTO audit_events (id, task_id, actor, via, action, detail, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		event.ID.String(), nullString(&event.TaskID), string(event.Actor),
+		string(event.Via), event.Action, event.Detail, unix(event.CreatedAt))
+	if err != nil {
+		return fmt.Errorf("create audit event: %w", err)
+	}
+	return nil
+}
+
+func (r *Repository) ListAuditEvents(ctx context.Context, taskID uuid.UUID) ([]domain.AuditEvent, error) {
+	rows, err := r.q.QueryContext(ctx,
+		`SELECT id, task_id, actor, via, action, detail, created_at FROM audit_events
+		 WHERE task_id = ? ORDER BY created_at ASC, rowid ASC`, taskID.String())
+	if err != nil {
+		return nil, fmt.Errorf("list audit events: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var events []domain.AuditEvent
+	for rows.Next() {
+		event, err := scanAuditEvent(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		events = append(events, *event)
+	}
+	return events, rows.Err()
+}
+
+func scanComment(scan func(dest ...any) error) (*domain.Comment, error) {
+	var (
+		rawID, rawTask, author, body string
+		createdAt                    int64
+	)
+	if err := scan(&rawID, &rawTask, &author, &body, &createdAt); err != nil {
+		return nil, err
+	}
+	id, err := uuid.Parse(rawID)
+	if err != nil {
+		return nil, fmt.Errorf("parse comment id: %w", err)
+	}
+	taskID, err := uuid.Parse(rawTask)
+	if err != nil {
+		return nil, fmt.Errorf("parse comment task id: %w", err)
+	}
+	return &domain.Comment{
+		ID:        id,
+		TaskID:    taskID,
+		Author:    domain.ActorKind(author),
+		Body:      body,
+		CreatedAt: fromUnix(createdAt),
+	}, nil
+}
+
+func scanAuditEvent(scan func(dest ...any) error) (*domain.AuditEvent, error) {
+	var (
+		rawID, actor, via, action, detail string
+		rawTask                           sql.NullString
+		createdAt                         int64
+	)
+	if err := scan(&rawID, &rawTask, &actor, &via, &action, &detail, &createdAt); err != nil {
+		return nil, err
+	}
+	id, err := uuid.Parse(rawID)
+	if err != nil {
+		return nil, fmt.Errorf("parse audit event id: %w", err)
+	}
+	var taskID uuid.UUID
+	if rawTask.Valid {
+		parsed, err := uuid.Parse(rawTask.String)
+		if err != nil {
+			return nil, fmt.Errorf("parse audit event task id: %w", err)
+		}
+		taskID = parsed
+	}
+	return &domain.AuditEvent{
+		ID:        id,
+		TaskID:    taskID,
+		Actor:     domain.ActorKind(actor),
+		Via:       domain.Via(via),
+		Action:    action,
+		Detail:    detail,
+		CreatedAt: fromUnix(createdAt),
+	}, nil
+}
