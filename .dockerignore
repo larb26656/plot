@@ -1,0 +1,13 @@
+.git
+.scratch
+.env
+**/.env
+**/.env.*
+backend/data
+backend/bin
+frontend/node_modules
+frontend/dist
+frontend/.tanstack
+extension/node_modules
+extension/.output
+extension/.wxt

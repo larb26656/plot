@@ -1,0 +1,44 @@
+# Agent scratch / local issue tracker
+.scratch/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Go
+backend/bin/
+backend/dist/
+backend/data/
+*.exe
+*.test
+*.out
+coverage.out
+
+# Node / frontend (when scaffolded)
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+frontend/.vite/
+extension/node_modules/
+extension/.output/
+extension/.wxt/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Playwright artifacts
+frontend/test-results/
+frontend/playwright-report/

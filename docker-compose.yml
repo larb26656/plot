@@ -1,0 +1,18 @@
+services:
+  api:
+    build: .
+    environment:
+      DATABASE_PATH: /data/plot.db
+      HTTP_ADDR: :8080
+      PLOT_USERNAME: ${PLOT_USERNAME:-admin}
+      PLOT_PASSWORD: ${PLOT_PASSWORD:?PLOT_PASSWORD is required}
+      PLOT_JWT_SECRET: ${PLOT_JWT_SECRET:?PLOT_JWT_SECRET is required}
+      PLOT_ACCESS_TTL: ${PLOT_ACCESS_TTL:-15m}
+      PLOT_REFRESH_TTL: ${PLOT_REFRESH_TTL:-168h}
+      # Optional shared Bearer for scripts. Empty = JWT login only.
+      PLOT_API_KEY: ${PLOT_API_KEY:-}
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./backend/data:/data
+    restart: unless-stopped
