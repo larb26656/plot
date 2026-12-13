@@ -24,7 +24,7 @@ func TestAPIRoutesRejectMissingBearer(t *testing.T) {
 
 	// Act
 	recorder := httptest.NewRecorder()
-	app.Router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/notes", nil))
+	app.Router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil))
 
 	// Assert
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
@@ -34,7 +34,7 @@ func TestAPIRoutesAllowMatchingAPIKey(t *testing.T) {
 	// Arrange
 	app := newTestApp(t, "test-secret")
 	defer app.Close()
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/notes", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil)
 	req.Header.Set("Authorization", "Bearer test-secret")
 
 	// Act
@@ -51,7 +51,7 @@ func TestAPIRoutesAllowJWTFromLogin(t *testing.T) {
 	defer app.Close()
 	access := loginAccessToken(t, app)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/notes", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil)
 	req.Header.Set("Authorization", "Bearer "+access)
 
 	// Act
@@ -102,7 +102,7 @@ func TestAPIRoutesRequireJWTWhenAPIKeyEmpty(t *testing.T) {
 
 	// Act
 	recorder := httptest.NewRecorder()
-	app.Router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/notes", nil))
+	app.Router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil))
 
 	// Assert
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)

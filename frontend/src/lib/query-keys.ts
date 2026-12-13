@@ -1,8 +1,3 @@
-export const noteKeys = {
-	all: ["notes"] as const,
-	detail: (id: string) => ["notes", "detail", id] as const,
-};
-
 export const projectKeys = {
 	all: ["projects"] as const,
 	board: (code: string) => ["projects", "board", code] as const,

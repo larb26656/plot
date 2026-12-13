@@ -6,8 +6,6 @@ export type {
 	Comment,
 	CreateCommentInput,
 	CreateTaskInput,
-	Note,
-	NoteInput,
 	PatchTaskInput,
 	Project,
 	ProjectInput,

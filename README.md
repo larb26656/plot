@@ -1,10 +1,10 @@
 # Plot
 
-A starter full-stack template: Go modular-monolith backend, React + TypeScript frontend, SQLite persistence, and JWT login. It carries one end-to-end example module — **Notes** — showing every layer of the house style, ready to be copied for real modules.
+A starter full-stack template: Go modular-monolith backend, React + TypeScript frontend, SQLite persistence, and JWT login.
 
 ## Features
 
-- **Notes example module** — create, read, update, and delete Notes end to end: domain, service, repository port, SQLite adapter, HTTP adapter, migration, tests, and a React feature page.
+- **Task board** — Projects and Tasks with statuses, nesting, comments, and an activity feed, end to end.
 - **Login** — JWT access tokens with rotating refresh tokens and Session revocation.
 - **OpenAPI-first API client** — the HTTP contract is annotated in Go, generated into `swagger.json`, and typed into the frontend wire client.
 - **Local persistence** — SQLite with Goose migrations.
@@ -108,18 +108,18 @@ plot/
 ├── frontend/          # React + TypeScript, Vite, TanStack Router/Query, Tailwind CSS
 ├── backend/           # Go modular monolith with hexagonal ports and adapters
 │   ├── cmd/api/       # HTTP API
-│   ├── internal/      # auth and notes modules plus platform code
+│   ├── internal/      # auth and board modules plus platform code
 │   ├── migrations/    # Goose SQL migrations
 │   └── data/          # Persistent local SQLite database
 └── docs/              # Architecture decisions, patterns, and agent guidance
 ```
 
-The backend uses Gin, SQLite, and Goose. API resources live under `/api/v1/auth` and `/api/v1/notes`; see `backend/internal/platform/apidocs/swagger.json`.
+The backend uses Gin, SQLite, and Goose. API resources live under `/api/v1/auth`, `/api/v1/projects`, `/api/v1/tasks`, and `/api/v1/events`; see `backend/internal/platform/apidocs/swagger.json`.
 
-To add a module, copy `backend/internal/modules/notes` and follow [docs/patterns/module-scaffold.md](docs/patterns/module-scaffold.md).
+To add a module, follow [docs/patterns/module-scaffold.md](docs/patterns/module-scaffold.md).
 
 ## Project documentation
 
-- [Domain glossary](GLOSSARY.md) — Note and Session terminology.
+- [Domain glossary](GLOSSARY.md) — Task board and Session terminology.
 - [Architecture decisions](docs/adr/) — module boundaries and SQLite deployment.
 - [Backend patterns](docs/patterns/) — implementation conventions.

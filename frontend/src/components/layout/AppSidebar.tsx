@@ -103,28 +103,6 @@ export function AppSidebar({
 					<FolderKanban data-icon="inline-start" />
 					<span className={collapsed ? "sr-only" : ""}>Projects</span>
 				</NavItem>
-				<NavItem
-					onClick={(event) => {
-						if (
-							path === "/" &&
-							event.button === 0 &&
-							!event.metaKey &&
-							!event.ctrlKey &&
-							!event.shiftKey &&
-							!event.altKey
-						) {
-							event.preventDefault();
-							window.scrollTo({ top: 0, behavior: "smooth" });
-						}
-						onClose?.();
-					}}
-					to="/"
-					active={path === "/"}
-					activeOptions={{ exact: true }}
-				>
-					<NotebookPen data-icon="inline-start" />
-					<span className={collapsed ? "sr-only" : ""}>Notes</span>
-				</NavItem>
 			</nav>
 			<div
 				className={`mt-auto flex flex-col gap-1 pt-4 ${collapsed ? "items-center [&_a]:justify-center [&_a]:gap-0 [&_a]:!px-0" : ""}`}

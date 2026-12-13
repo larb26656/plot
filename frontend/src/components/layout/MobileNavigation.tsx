@@ -1,10 +1,9 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { FolderKanban, NotebookPen } from "lucide-react";
+import { FolderKanban } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "#/lib/utils";
 
 const destinations = [
-	{ to: "/", label: "Notes", Icon: NotebookPen },
 	{ to: "/projects", label: "Projects", Icon: FolderKanban },
 ] as const;
 
@@ -66,30 +65,12 @@ function FloatingNavigation({ pathname }: { pathname: string }) {
 				)}
 			>
 				{destinations.map(({ to, label, Icon }) => {
-					const active =
-						to === "/"
-							? pathname === "/"
-							: pathname === to || pathname.startsWith(`${to}/`);
+					const active = pathname === to || pathname.startsWith(`${to}/`);
 					return (
 						<Link
 							key={to}
 							to={to}
-							activeOptions={{ exact: to === "/" }}
 							aria-label={label}
-							onClick={(event) => {
-								if (
-									to === "/" &&
-									active &&
-									event.button === 0 &&
-									!event.metaKey &&
-									!event.ctrlKey &&
-									!event.shiftKey &&
-									!event.altKey
-								) {
-									event.preventDefault();
-									window.scrollTo({ top: 0, behavior: "smooth" });
-								}
-							}}
 							aria-current={active ? "page" : undefined}
 							className={cn(
 								"flex min-h-12 min-w-12 items-center justify-center gap-2 rounded-full px-3 text-sm font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",

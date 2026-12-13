@@ -37,11 +37,14 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-test("lists Notes, Projects, and Settings in the main menu", () => {
+test("lists Projects and Settings in the main menu", () => {
 	testingRender(<AppSidebar />);
 
 	const mainNav = screen.getByRole("navigation", { name: "Main navigation" });
-	expect(mainNav.querySelectorAll("a")).toHaveLength(2);
+	expect(mainNav.querySelectorAll("a")).toHaveLength(1);
+
+	const projects = screen.getByRole("link", { name: "Projects" });
+	expect(projects.getAttribute("href")).toBe("/projects");
 
 	const settings = screen.getByRole("link", { name: "Settings" });
 	expect(settings.getAttribute("href")).toBe("/settings");
