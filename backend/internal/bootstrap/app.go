@@ -17,6 +17,9 @@ import (
 	authhttp "github.com/larb26656/plot/backend/internal/modules/auth/adapter/http"
 	authsqlite "github.com/larb26656/plot/backend/internal/modules/auth/adapter/sqlite"
 	authsvc "github.com/larb26656/plot/backend/internal/modules/auth/service"
+	boardhttp "github.com/larb26656/plot/backend/internal/modules/board/adapter/http"
+	boardsqlite "github.com/larb26656/plot/backend/internal/modules/board/adapter/sqlite"
+	boardsvc "github.com/larb26656/plot/backend/internal/modules/board/service"
 	noteshttp "github.com/larb26656/plot/backend/internal/modules/notes/adapter/http"
 	notessqlite "github.com/larb26656/plot/backend/internal/modules/notes/adapter/sqlite"
 	notessvc "github.com/larb26656/plot/backend/internal/modules/notes/service"
@@ -68,6 +71,8 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 		RefreshTTL: cfg.Auth.RefreshTTL,
 	})
 
+	boardRepository := boardsqlite.NewRepository(pool)
+	boardService := boardsvc.New(boardRepository, boardRepository)
 	notesService := notessvc.New(notessqlite.NewRepository(pool))
 
 	r := httpx.NewRouter()
@@ -82,6 +87,8 @@ func NewWithConfig(ctx context.Context, cfg Config) (*App, error) {
 	protected := api.Group("")
 	protected.Use(middleware.Authenticate(cfg.Auth.JWTSecret, cfg.APIKey))
 
+	boardhttp.NewHandler(boardService).RegisterProjects(protected.Group("/projects"))
+	boardhttp.NewHandler(boardService).RegisterTasks(protected.Group("/tasks"))
 	noteshttp.NewHandler(notesService).RegisterRoutes(protected.Group("/notes"))
 
 	return &App{Pool: pool, Router: r}, nil
